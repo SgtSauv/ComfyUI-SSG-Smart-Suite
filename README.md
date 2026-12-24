@@ -1,4 +1,4 @@
-# SSG Smart Suite V4.0 for ComfyUI
+# SSG Smart Suite V4.5.0 for ComfyUI
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?logo=github)](https://github.com/SgtSauv/ComfyUI-SSG-Smart-Suite)
 [![Civitai](https://img.shields.io/badge/Civitai-Model_Page-0080FF?logo=civitai)](https://civitai.com/models/2889469/comfyui-ssg-smart-suite)
@@ -9,40 +9,38 @@
 
 ---
 
-## ⚠️ Migration & Nodes 2.0 Compatibility Notice
+## 🚀 What's New in V4.5.0
 
-> **IMPORTANT ARCHITECTURAL UPDATE:** Version 4.0 complies with the ComfyUI Nodes 2.0 execution specifications and includes an upstream pin latency engine bypass.
+> **Ready for Pack 2:** **Version 4.5.0** brings **`ComfyUI-SSG-Smart-Suite` (Pack 1)** fully in line for the upcoming **`ComfyUI-SSG-Smart-Modules` (Pack 2)** release—adding multi-tab isolation, live hardware telemetry, upgraded HUD controls, and unified bypass handling while remaining clean and standalone on Pack 1.
 
-* **Workflow Breaking Change:** Version 4.0 standardizes internal widget indexing into a deterministic 4-slot structure: Slot 0 Banner, Slot 1 Buttons, Slot 2 Selectors, and Slot 3+ Toggles. **Saved workflows and exported `.json` files from V3.5 or earlier will encounter widget desynchronization** (e.g., boolean toggles shifted into dropdown indices). Re-verify toggle positions and re-save workflows upon first launch.
-* **Mandatory Dependency for SSG Smart Modules:** Version 4.0 is required to pair with the `ComfyUI-SSG-Smart-Modules` ecosystem. The topological quarantine flattener operates specifically against V4.0 runtime signatures to excise bypassed companion decks and prevent execution leaks.
-* **Upstream Latency Mitigation:** Earlier implementations experienced variable registration lag when dynamically polling upstream execution pins. Version 4.0 incorporates a dedicated upstream pin sniffer that eliminates execution delays and guarantees deterministic payload handoffs.
-* **Payload Auto-Detection:** The receiver subsystem automatically discriminates between legacy execution models and Nodes 2.0 payloads on initialization, preventing severed channels or deserialization faults without requiring manual topology remapping.
-* **Deprecation Notice:** Legacy fixed-width containers (`220px`) and static channel aliases (`↳ [Alias]`) have been completely superseded. Workflows authored in earlier versions will automatically mount inside the updated flexible responsive layout.
+### Command Deck & Smart HUD Upgrades
+* **Redesigned Execution Timer Bezel (Feed + Centered Timer + Purge):** Rebuilt the HUD timer bar into a symmetric 3-column grid: **Left** holds the **`FEED`** button + adjacent **Gear** settings icon, **Center** keeps the cyan execution timer strictly centered, and **Right** moves the gray **`PURGE`** label and slimmed **`[ V | + | R ]`** memory purge capsule (still releasing cached Pack 2 segmenter models when installed). Removed the legacy model-family readout and HUD model taxonomy completely.
+* **Opt-In Native SSG Media Feed:** Added a new ComfyUI setting (**Settings → SSG Suite → Smart HUD → Enable SSG Media Feed**, default **`OFF`**) so Pack 1 never covers another feed by accident. When disabled, the **`FEED`** button remains visible on the HUD in a dimmed state with a clear tooltip pointing to Settings.
+  * **Images + Videos & Smart Scrolling:** Captures newly generated outputs automatically along a single-axis smooth scroller (horizontal on `bottom`/`top` docks with newest on left; vertical on `left`/`right` docks with newest on top) plus **~15s smart idle snap-back** that never yanks scroll while hovering or browsing.
+  * **Inline Hover Video Playback:** Video cards sit alongside images with a corner play badge and mute/unmute toggle (muted by default). Hovering **~0.5s** plays inline; leaving pauses in place without resetting playback position.
+  * **Lightbox, Zoom & Pan:** Clicking any card opens a clean cyan-accented lightbox (`Left`/`Right` arrows step items, `Esc` closes) with **mouse-wheel zoom (`1x`–`8x`)**, **click-and-drag pan**, **double-click / `100%` reset**, and a persisted **`Auto-follow`** checkbox that cycles newly generated outputs live while open.
+  * **Windows Quick Actions:** Each item offers **Open Location** and **Set as Desktop** (images only), safely restricted to ComfyUI's `output` and `temp` folders.
+  * **Feed Settings Modal (Gear Icon):** Compact modal persisting all preferences in browser storage:
+    * **Display & Layout:** **Display Mode** (**`Overlay (Float)`** or **`Push (Resize)`**, default Overlay—Push docks into the active edge so ComfyUI shrinks to fit cleanly without covering the canvas), **Feed Size**, **Dock Edge** (`bottom` / `top` / `left` / `right`), and **Item Count Cap** (up to **`500`**).
+    * **Filtering & Audio:** **Media Filter** (`All` / `Images Only` / `Videos Only`), **Video Audio Default** (muted/OFF), **Completion Chime** (OFF), and **Clear Feed**.
+    * **Compact Title Bar:** Shows a live item count badge only (no redundant `"SSG FEED"` label) alongside **Gear**, **CLR**, and **Close**.
+* **`D` Dispensary Dock Toggle, Condensed Layout & Viewport Clamping:** Replaced the legacy header search popover with a **`D`** toggle (saved per workflow), tightened vertical row/category spacing (`max-height: 84vh`), and added automatic bottom-up viewport clamping so expanding docks never clip off-screen.
+* **3×3 / 4×3 Dispensary Expansion & Locked 12th Slot:** Pack 1 always exposes the 3×3 core grid (9 foundational nodes, including **SSG Smart Socket**). Installing **Pack 2** expands the dock to 4×3, adding **`Model Aud.`**, **`LoRA Aud.`**, and the locked **`🔒 ???`** 12th slot (currently corrupted and locked—find a way to unlock it).
+* **`%` Live Hardware Telemetry Meters:** Toggleable 5-cell **CPU / RAM / GPU / VRAM / TEMP** bar with click-to-cycle units (`%`/`GB`, `%`/`W`, `°C`/`°F`) and calibrated cyan/orange/red load thresholds (cyan ≤ 89%, orange 90–96%, red 97%+).
+* **`A` Smart Assistant Toggle & `Ctrl + Alt + Shift` `MASTER RESET` (Pack 2 Only):** Shows the **`A`** wireless Smart Assistant toggle and swaps the `PURGE` cluster into a pulsing red **`MASTER RESET`** button (with styled confirmation dialog) only when Pack 2 is installed; hidden and inactive on Pack 1 standalone.
+* **Name-Only Controls, Bypass Overlays & Context Menu:** Row actions trigger strictly on the module name (clicking empty row space does nothing; no double-click soft bypass or `Shift+Click` rename): **`Click`** toggles the pulsing cyan halo (visible over nodes in both Vue Nodes 2.0 and Classic mode, including subgraph link badges), **`Ctrl+Click`** toggles **Bypass Module** (soft bypass), and **`Ctrl+Alt+Click`** toggles **Bypass Socket** (hard bypass). Bypassed rows show a centered full-row red **`HARD BYPASSED`** or orange **`SOFT BYPASSED`** overlay with color-preserving dimming so pills and bus lane hues remain legible. Right-click menus provide **`Rename Module`** *(rename lives in the context menu only)*, **`Bypass Module`** (`Ctrl+Click`), **`Bypass Socket`** (`Ctrl+Alt+Click`), **`Focus Socket`**, and **`Focus Module`**.
+* **Per-Lane Bus Colors (`B0`–`B5`), Row Trim & Pipeline Ordering:** Compact **`310px`** HUD width with **`#nodeId`** labels (no `[ ]` brackets), borderless dim-translucent bus lane pills (**Slate, Cyan, Mint, Lavender, Pale Rose, Muted Yellow**) matching companion modals with a prominent orange collision warning, upstream → downstream topological **pipeline ordering** (across links, Pipe/Router→Satellite hops, Gate loops, and subgraphs), and a minimal **`6px` grip handle** for per-category drag-and-drop reordering (with a right-click option to reset to pipeline order).
+* **Draggable Floating Badge & Suite Settings:** Upgraded the floating **`SSG HUD`** toggle into a draggable, viewport-clamped tactical badge with persistent coordinates and double-click reset. Added **Always Show HUD** and a customizable **HUD Shortcut** under **Settings → SSG Suite**.
+* **Modular HUD Architecture:** Split `web/js/ssg_smart_hud.js` into dedicated engine modules for styles, Master Reset, and hardware meters.
 
----
-
-## 🚨 Known Upstream Issue: Dynamic Button and Pin Naming Latency (Nodes 2.0)
-
-* The disconnect between LiteGraph and Vue is currently hindering the dynamic button naming on the Satellite. In the current official Frontend release we swapped to a static `[ Spawn / Prune ]` button, but after the Frontend updates past `v1.53.6` it should cycle between `[ Spawn Tracks ]` and `[ Prune Tracks ]` as intended. 
-* When connecting wires to dynamic input slots via the parking dot engine, an upstream UI render lag in ComfyUI Nodes 2.0 `v1.52.7` can delay input slot name updates:
-* **The Glitch:** Connecting an input leaves the newly generated pin visually blank (an unnamed, hollow parking dot `"◦"`) until a canvas interaction event triggers a redraw (such as grabbing the next wire).
-* **The Final Pin Bug:** When connecting your final wire before locking the schema, the last pin can remain unnamed. If locked in this state, it remains blank until a canvas reload.
-* **The Workaround:** Before locking the schema, click or tap the slot once to force the UI to resolve and display the correct dynamic name.
-
-*Both issues were resolved in the official ComfyUI Frontend `v1.53.6`, but both were reintroduced in the ComfyUI 0.37.0 update with the Fontend rollback. Both issues should be corrected with the next Frontend rollout.*
-
----
-
-## 🚀 What's New in V4.0
-
-* **Universal Slot 0 DOM Status Architecture:** Replaced full-node perimeter border glows with an integrated, high-visibility micro-status display anchored at Slot 0. Border outlines have been eliminated to keep dense workflows visually clean.
-* **Dynamic Status Serialization:** All node diagnostics and lifecycle changes reflect in real time directly across the Slot 0 banner surface and sync instantaneously to the HUD Command Deck.
-* **Calibrated Status Matrix:** Standard operational ("Nominal") state integrates with native ComfyUI interface theming rather than overriding it with electric cyan, reserving bright warning signatures strictly for operational exceptions: Amber Yellow (Edit/Setup), Fire Opal Orange (Fault/Desync/Vacant), Crimson Red (Critical Blocker), Mint Green (Playback), Deep Ice Blue (Frozen), and Neon Purple (Buffer).
-* **Vacant Bay Diagnostic Contract:** Empty Sockets configured with a module schema immediately escalate to Tier 2 Fire Opal Orange (`[Vacant Bay]`), preventing silent workflow execution failures when downstream nodes are wired without a physical module appliance.
-* **Active Tenant Eviction:** Swapping module schemas on an active Socket cleanly purges and evicts previous companion appliances, severing dormant background links and eliminating ghost pairings.
-* **Upstream Latency & Version Sniffer Engine:** Low-overhead sniffer directly resolves dynamic upstream socket states before graph execution dispatch, resolving execution stutter on dynamic track groups.
-* **Universal Geometric Bounding Resolution:** Halo beacons dynamically query native `node.getBounding()` on the canvas engine, ensuring pixel-perfect highlight outlines across all node types without visual clipping on Nodes 2.0.
-* **Streamlined HUD Deck:** Integrated native ComfyUI Node ID toggling (`#`), instantaneous two-way label synchronization, single-click channel-wide canvas focus, single-pair Gate spawner enforcement, and direct offline documentation viewing (`?`) for both Smart Suite and Smart Modules.
+### Canvas Isolation, Stability & Bug Fixes (Since v4.0.0)
+* **Tab-Isolated Refreshes:** Each open workflow tab keeps its own separate Pipe, Socket, and HUD state and batches cold-start / tab-switch updates into a single clean pass to eliminate cross-tab bleed and redraw flicker.
+* **Per-Workflow HUD State Persistence:** Workflow-scoped HUD settings (open state, panel position, collapsed categories, custom row order, node IDs, meters, and dispensary visibility) save right inside each workflow—surviving refreshes, cold starts, and multi-tab switches—while global preferences (floating toggle pill position, media feed settings, etc.) remain in browser storage.
+* **Spawn/Clone Pin & Slot Reset Fixes:** Fixed missing `SSG_0` parking-dot (`◦`) pin rendering on spawn, clone, and configure, cleared stale slots/button labels on clone, and fixed an output-count typo across **Smart Gate**, **Smart Vault**, **Smart Pipe**, and **Smart Router**.
+* **Nodes 2.0 Compatibility & Load Guards:** Updated **Smart Pipe** and **Smart Socket** to use null-safe link lookups, silencing deprecation warnings and fixing workflow-load crashes on newer ComfyUI builds.
+* **Deterministic Smart Router Bank Switching:** Switching between Bank A and Bank B now parks inactive-bank sockets before waking active-bank sockets and updates bus state consistently across every transition.
+* **Windows Detached-Console Guard:** Added a startup stdio guard to prevent crashes when ComfyUI runs detached without an attached console window.
+* **Docs Viewer & Portable Path Fixes:** Improved the offline Docs Viewer Markdown renderer for fenced code blocks, inline code, and nested lists; synced portable `user/ssg_suite` path resolution with lazy directory creation and persistent floating badge coordinates.
 
 ---
 
@@ -65,6 +63,8 @@ Every SSG node operates as an intelligent terminal:
 ---
 
 ## ⚡ Installation
+
+> **Tested ComfyUI Version Requirement:** Pack 1 (`v4.5.0`) has been tested and verified against **ComfyUI Core `0.50.0` (0.5x)** and **`comfyui_frontend_package` `1.62.3`**. If you are running older ComfyUI backend or frontend builds and encounter UI/HUD issues (such as halos, overlays, or persistence), please update to the current ComfyUI core and frontend package.
 
 ### Option 1: ComfyUI-Manager (Recommended)
 1. Open **ComfyUI-Manager** inside ComfyUI.
@@ -95,18 +95,14 @@ Restart ComfyUI.
 
 ![SSG Smart HUD Command Deck](web/assets/ssg_smart_hud.png)
 
-Press **`Alt + S`** (or click the floating **SSG HUD** button) to open the Command Deck:
-* 🔍 **Filter & Search:** Filter across channels, tracks, aliases, and paired modules in real time.
-* 🛠 **Bottom Quick-Palette:** Click any dock chip (**Pipe, Satellite, Router, Gate, Relay, Return, Socket, Vault, Tag**) to instantiate an unassigned node attached to your cursor; click the canvas to place it.
-* ⚡ **Contextual Auto-Spawners:**
-  * **`[RX]` (Pipe / Router):** Spawns an unpruned `SSGSmartSatellite` pre-bound to that channel.
-  * **`[RX]` (Gate):** Spawns a synchronized `SSGSmartGateRelay` and `SSGSmartGateReturn` pair under cursor (enforces a strict 1-pair limit per Gate).
-  * **`[MOD]` (Socket):** Spawns the companion appliance deck bound to that bay (enforces 1:1 pairing).
-* 📌 **Canvas Glow Beacon:** Single-click any row to display a calibrated pin-point bounding halo across all transmitters, receivers, and companion modules tied to that channel.
-* 🎯 **Camera Auto-Focus:** Right-click any row to open the unified control deck and teleport the camera directly to transmitters or bound receivers.
-* ✏️ **Double-Click Node Renaming:** Double-click any channel row to rename node titles directly (up to 16 characters).
-* `#` **Native ComfyUI Node IDs:** Toggle native ComfyUI graph IDs across all titles, telemetry drawers, and context menus (persists across sessions).
-* 📖 **Integrated Documentation (`?`):** Click the question mark icon in the header for offline access to manuals and module documentation.
+Press **`Alt + S`** (customizable via **Settings → SSG Suite**) or click the draggable floating **SSG HUD** badge to open the Command Deck:
+* **`D` Dispensary Dock:** Toggles the bottom quick-spawn dock—a 3×3 core grid (9 Pack 1 nodes incl. **Smart Socket**) that expands to 4×3 when **Pack 2** is installed (`Model Aud.`, `LoRA Aud.`, and the locked **`🔒 ???`** 12th slot—currently corrupted and locked, find a way to unlock it).
+* **`%` Telemetry, Feed & Purge Bezel:** Toggleable 5-cell **CPU / RAM / GPU / VRAM / TEMP** hardware meters (click cells to cycle units) plus the redesigned 3-column bezel: **`FEED` + Gear** (opt-in native image/video feed) on the left, strictly centered cyan execution timer, and gray **`PURGE`** + **`[ V | + | R ]`** memory purge capsule on the right.
+* **`A` Smart Assistant & `MASTER RESET` (Pack 2 Only):** Shows the **`A`** toggle and swaps `PURGE` into a pulsing red **`MASTER RESET`** button while holding **`Ctrl + Alt + Shift`** (with confirmation dialog) only when **`ComfyUI-SSG-Smart-Modules`** is installed.
+* **Name-Only Controls & Right-Click Context Menu:** On the `310px`-wide deck, clicking empty row space does nothing (no double-click soft bypass or `Shift+Click` rename). Click a **module name** to toggle its pulsing cyan halo (visible over nodes in both Vue Nodes 2.0 and Classic mode, including subgraph link badges), **`Ctrl+Click`** to toggle **Bypass Module** (soft bypass), or **`Ctrl+Alt+Click`** to toggle **Bypass Socket** (hard bypass). Bypassed rows display centered **`HARD BYPASSED`** (red) or **`SOFT BYPASSED`** (orange) full-row overlays with color-preserving dimming. Right-click offers **`Rename Module`** *(context menu only)*, **`Bypass Module`** (`Ctrl+Click`), **`Bypass Socket`** (`Ctrl+Alt+Click`), **`Focus Socket`**, and **`Focus Module`**.
+* **Bus Lanes, Ordering, Spawners & Persistence:** Borderless dim-translucent **`B0`–`B5`** lane pills (**Slate, Cyan, Mint, Lavender, Pale Rose, Muted Yellow**) with orange collision warnings, **`#nodeId`** labels without `[ ]` brackets, upstream → downstream **pipeline ordering** with **`6px` grip** per-category drag-and-drop reorder (right-click to reset), one-click **`[RX]`** / **`[MOD]`** cursor spawners, and **`?`** offline Docs Viewer. Workflow-scoped HUD state saves inside each workflow; global preferences remain in browser storage.
+
+> Full HUD reference: **[SSG Command Deck & Smart HUD Manual](web/docs/smart_hud.md)**.
 
 ---
 
@@ -194,11 +190,11 @@ Status indicators render across the Slot 0 banner and Command Deck:
 
 For complete technical specifications, schema generation tracking, and PyTorch runtime memory management, refer to the full manual:
 
-👉 **[SSG Smart Suite V4.0 System Architecture Manual](docs/manual.md)**
+👉 **[SSG Smart Suite V4.5.0 System Architecture Manual](web/docs/manual.md)**
 
 ---
 
-**[Example Workflow](examples/SSG-Smart-Suite-Test.json)**
+**[Example Workflow](examples/SSG_Smart_Suite.json)**
 
 ---
 

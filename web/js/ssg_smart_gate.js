@@ -20,48 +20,20 @@ import {
     forceNetworkUpdate,
     syncIncomingProperties,
     getAllGraphNodes,
-    updateNodeBounds
+    updateNodeBounds,
+    resolveRootGraph,
+    getGraphLink,
+    getCanvasStateForNode,
+    isNodeOnActiveCanvas
 } from "./ssg_core_utils.js";
 import { createSSGDOMBanner, SSG_COLOR_NOMINAL } from "./ssg_dom_banner.js";
-
-function getGraphLink(app, node, linkId) {
-    if (linkId == null) return null;
-    const strId = String(linkId);
-
-    if (node?.graph?.links) {
-        const localLinks = node.graph.links;
-        if (Array.isArray(localLinks)) {
-            const found = localLinks.find(l => l && String(l.id) === strId);
-            if (found) return found;
-        } else if (typeof localLinks === "object") {
-            if (localLinks[linkId]) return localLinks[linkId];
-            for (const k in localLinks) {
-                if (localLinks[k] && String(localLinks[k].id) === strId) return localLinks[k];
-            }
-        }
-    }
-
-    if (app?.graph?.links) {
-        const rootLinks = app.graph.links;
-        if (Array.isArray(rootLinks)) {
-            const found = rootLinks.find(l => l && String(l.id) === strId);
-            if (found) return found;
-        } else if (typeof rootLinks === "object") {
-            if (rootLinks[linkId]) return rootLinks[linkId];
-            for (const k in rootLinks) {
-                if (rootLinks[k] && String(rootLinks[k].id) === strId) return rootLinks[k];
-            }
-        }
-    }
-
-    return null;
-}
 
 function getNextSequentialGateName(app, currentNode) {
     const basePrefix = "SSG_Gate_";
     let highestIndex = 0;
 
-    const allNodes = app?.graph ? getAllGraphNodes(app.graph) : [];
+    const targetGraph = resolveRootGraph(currentNode?.graph || app?.graph);
+    const allNodes = targetGraph ? getAllGraphNodes(targetGraph) : [];
 
     for (const n of allNodes) {
         if (n && n.type === "SSGSmartGate" && n !== currentNode) {
@@ -82,7 +54,7 @@ function refreshGateDropdown(node, app, targetSuffix) {
     const channelWidget = node.widgets?.find(w => w.name === "channel");
     if (!channelWidget) return;
 
-    const activeBroadcasters = scanActiveBroadcasters(app);
+    const activeBroadcasters = scanActiveBroadcasters(app, node?.graph || null);
     const validChannels = activeBroadcasters.filter(c => c.endsWith(targetSuffix));
 
     const currentVal = channelWidget.value;
@@ -119,6 +91,47 @@ function refreshGateDropdown(node, app, targetSuffix) {
     }
 }
 
+function syncNodeCanvasRedraw(node, app) {
+    if (!node) return;
+    let didBumpGraph = false;
+
+    node.setDirtyCanvas?.(true, true);
+
+    if (node.graph) {
+        didBumpGraph = true;
+        node.graph._version = (node.graph._version || 0) + 1;
+        if (typeof node.graph.change === "function") {
+            node.graph.change();
+        }
+        node.graph.setDirtyCanvas?.(true, true);
+    }
+
+    if (!node.graph || isNodeOnActiveCanvas(node, app)) {
+        app?.canvas?.setDirty?.(true, true);
+        if (typeof app?.canvas?.draw === "function") {
+            app.canvas.draw(true, true);
+        }
+    }
+
+    if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+            if (!didBumpGraph && node.graph) {
+                didBumpGraph = true;
+                node.graph._version = (node.graph._version || 0) + 1;
+                if (typeof node.graph.change === "function") {
+                    node.graph.change();
+                }
+                node.graph.setDirtyCanvas?.(true, true);
+            }
+            node.setDirtyCanvas?.(true, true);
+            if (!node.graph || isNodeOnActiveCanvas(node, app)) {
+                app?.canvas?.setDirty?.(true, true);
+                app?.canvas?.draw?.(true, true);
+            }
+        });
+    }
+}
+
 // ==========================================================================
 // 1. MASTER GATE (SSGSmartGate)
 // ==========================================================================
@@ -134,6 +147,41 @@ export function setupSmartGate(nodeType, nodeData, app) {
             clonedNode.properties.gate_manifest = "";
             clonedNode.properties.channel_id = getNextSequentialGateName(app, clonedNode);
             clonedNode.properties.injection_loop = true;
+
+            const lockBtn = clonedNode.widgets?.find(
+                w => w.name === "ssg_schema_toggle" || w.label === "[ Lock Schema ]" || w.label === "[ Edit Schema ]"
+            );
+            if (lockBtn) {
+                lockBtn.label = "[ Lock Schema ]";
+                lockBtn.triggerDraw?.();
+            }
+
+            while (clonedNode.inputs && clonedNode.inputs.length > 0) {
+                clonedNode.removeInput(clonedNode.inputs.length - 1);
+            }
+            clonedNode.inputs = [];
+
+            while (clonedNode.outputs && clonedNode.outputs.length > 0) {
+                clonedNode.removeOutput(clonedNode.outputs.length - 1);
+            }
+            clonedNode.outputs = [];
+
+            if (typeof clonedNode.refreshSlotLayout === "function") {
+                clonedNode.refreshSlotLayout();
+            } else {
+                clonedNode.addInput("SSG_0", "*");
+                clonedNode.inputs[0].label = "◦";
+                clonedNode.inputs[0].type = "*";
+                clonedNode.addOutput("SSG_0", "*");
+                clonedNode.outputs[0].label = "◦";
+                clonedNode.outputs[0].type = "*";
+            }
+
+            if (typeof clonedNode.updateGateBannerState === "function") {
+                clonedNode.updateGateBannerState();
+            }
+
+            syncNodeCanvasRedraw(clonedNode, app);
         }
         return clonedNode;
     };
@@ -163,9 +211,10 @@ export function setupSmartGate(nodeType, nodeData, app) {
 
         if (node.properties.is_locked) {
             node._isEditMode = false;
-            const lockBtn = node.widgets?.find(w => w.name === "[ Lock Schema ]" || w.name === "[ Edit Schema ]");
+            const lockBtn = node.widgets?.find(
+                w => w.name === "ssg_schema_toggle" || w.label === "[ Lock Schema ]" || w.label === "[ Edit Schema ]"
+            );
             if (lockBtn) {
-                lockBtn.name = "[ Edit Schema ]";
                 lockBtn.label = "[ Edit Schema ]";
                 lockBtn.triggerDraw?.();
             }
@@ -199,6 +248,7 @@ export function setupSmartGate(nodeType, nodeData, app) {
                 node.inputs.forEach((input, idx) => {
                     const track = savedTracks[idx];
                     if (track) {
+                        if (input && input.widget) delete input.widget;
                         input.name = `SSG_${idx}`;
                         input.label = track.name || `SSG_${idx}`;
                         input.type = track.type || "*";
@@ -220,15 +270,22 @@ export function setupSmartGate(nodeType, nodeData, app) {
             node.properties.gate_manifest = JSON.stringify(savedTracks);
 
             if (channelName && savedTracks.length > 0) {
-                registerChannel(`${channelName}_TX`, savedTracks, genW?.value || 1, false, !isLoopActive);
-                registerChannel(`${channelName}_RX`, savedTracks, genW?.value || 1, false, !isLoopActive);
-                registerGateLoopState(channelName, isLoopActive);
+                registerChannel(`${channelName}_TX`, savedTracks, genW?.value || 1, false, !isLoopActive, node);
+                registerChannel(`${channelName}_RX`, savedTracks, genW?.value || 1, false, !isLoopActive, node);
+                registerGateLoopState(channelName, isLoopActive, node);
             }
 
             const targetHeight = Math.max(120, (savedTracks.length * 20) + 115);
             updateNodeBounds(node, SSG_DEFAULT_WIDTH, targetHeight);
         } else {
             node._isEditMode = true;
+            const lockBtn = node.widgets?.find(
+                w => w.name === "ssg_schema_toggle" || w.label === "[ Lock Schema ]" || w.label === "[ Edit Schema ]"
+            );
+            if (lockBtn) {
+                lockBtn.label = "[ Lock Schema ]";
+                lockBtn.triggerDraw?.();
+            }
             if (node.refreshSlotLayout) {
                 node.refreshSlotLayout();
             }
@@ -238,10 +295,18 @@ export function setupSmartGate(nodeType, nodeData, app) {
             node.updateGateBannerState();
         }
 
-        setTimeout(() => {
+        syncNodeCanvasRedraw(node, app);
+
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        } else if (isNodeOnActiveCanvas(node, app)) {
             forceNetworkUpdate(app);
             if (node.graph) node.graph.setDirtyCanvas(true, true);
-        }, 50);
+        }
     };
 
     const origOnNodeCreated = nodeType.prototype.onNodeCreated;
@@ -265,20 +330,22 @@ export function setupSmartGate(nodeType, nodeData, app) {
             node.properties.injection_loop = true;
         }
 
-        while (node.inputs && node.inputs.length > 1) {
+        while (node.inputs && node.inputs.length > 0) {
             node.removeInput(node.inputs.length - 1);
         }
-        while (node.inputs && node.inputs.length < 1) {
+        node.inputs = [];
+        while (node.inputs.length < 1) {
             node.addInput("SSG_0", "*");
         }
         node.inputs[0].name = "SSG_0";
         node.inputs[0].label = "◦";
         node.inputs[0].type = "*";
 
-        while (node.outputs && node.outputs.length > 1) {
+        if (!Array.isArray(node.outputs)) node.outputs = [];
+        while (node.outputs.length > 1) {
             node.removeOutput(node.outputs.length - 1);
         }
-        while (node.outputs && node.outputs.length < 1) {
+        while (node.outputs.length < 1) {
             node.addOutput("SSG_0", "*");
         }
         node.outputs[0].name = "SSG_0";
@@ -296,7 +363,7 @@ export function setupSmartGate(nodeType, nodeData, app) {
 
         node.updateGateBannerState = function () {
             const chanId = node.properties?.channel_id || "UNASSIGNED";
-            const isBypassed = isChannelBypassed(chanId);
+            const isBypassed = isChannelBypassed(chanId, node);
             const isInjecting = !!node.properties?.injection_loop;
 
             let displayText = `CH: ${chanId}`;
@@ -381,6 +448,9 @@ export function setupSmartGate(nodeType, nodeData, app) {
             node._isRefreshingSlots = true;
 
             try {
+                if (!Array.isArray(node.inputs)) node.inputs = [];
+                if (!Array.isArray(node.outputs)) node.outputs = [];
+
                 const channelName = node.properties.channel_id;
                 const isLoopActive = !!node.properties.injection_loop;
 
@@ -408,9 +478,10 @@ export function setupSmartGate(nodeType, nodeData, app) {
 
                     const currentTracks = [];
                     node.inputs.forEach((input, idx) => {
+                        if (input && input.widget) delete input.widget;
                         input.name = `SSG_${idx}`;
                         if (input.link !== null && input.link !== undefined) {
-                            const link = getGraphLink(app, node, input.link);
+                            const link = getGraphLink(node?.graph, input.link, app?.graph);
                             if (link) {
                                 const resolved = findTrueUpstreamAnchor(app, node, link.origin_id, link.origin_slot);
                                 input.label = resolved.name;
@@ -432,9 +503,9 @@ export function setupSmartGate(nodeType, nodeData, app) {
                     node.properties.gate_manifest = JSON.stringify(currentTracks);
 
                     if (channelName) {
-                        registerChannel(`${channelName}_TX`, currentTracks, genWidget?.value || 1, true, !isLoopActive);
-                        registerChannel(`${channelName}_RX`, currentTracks, genWidget?.value || 1, true, !isLoopActive);
-                        registerGateLoopState(channelName, isLoopActive);
+                        registerChannel(`${channelName}_TX`, currentTracks, genWidget?.value || 1, true, !isLoopActive, node);
+                        registerChannel(`${channelName}_RX`, currentTracks, genWidget?.value || 1, true, !isLoopActive, node);
+                        registerGateLoopState(channelName, isLoopActive, node);
                     }
                 } else {
                     let savedTracks = [];
@@ -460,12 +531,13 @@ export function setupSmartGate(nodeType, nodeData, app) {
                         node.addOutput(`SSG_${idx}`, "*");
                         node.outputs[idx].label = "◦";
                     }
-                    while (node.outputs > targetCount) {
+                    while (node.outputs.length > targetCount) {
                         node.removeOutput(node.outputs.length - 1);
                     }
 
                     savedTracks.forEach((track, idx) => {
                         if (node.inputs[idx]) {
+                            if (node.inputs[idx].widget) delete node.inputs[idx].widget;
                             node.inputs[idx].name = `SSG_${idx}`;
                             node.inputs[idx].label = track.name || `SSG_${idx}`;
                             node.inputs[idx].type = track.type || "*";
@@ -480,9 +552,9 @@ export function setupSmartGate(nodeType, nodeData, app) {
                     node.properties.gate_manifest = JSON.stringify(savedTracks);
 
                     if (channelName) {
-                        registerChannel(`${channelName}_TX`, savedTracks, genWidget?.value || 1, false, !isLoopActive);
-                        registerChannel(`${channelName}_RX`, savedTracks, genWidget?.value || 1, false, !isLoopActive);
-                        registerGateLoopState(channelName, isLoopActive);
+                        registerChannel(`${channelName}_TX`, savedTracks, genWidget?.value || 1, false, !isLoopActive, node);
+                        registerChannel(`${channelName}_RX`, savedTracks, genWidget?.value || 1, false, !isLoopActive, node);
+                        registerGateLoopState(channelName, isLoopActive, node);
                     }
                 }
 
@@ -496,16 +568,14 @@ export function setupSmartGate(nodeType, nodeData, app) {
 
         const lockButton = {
             type: "button",
-            name: node._isEditMode ? "[ Lock Schema ]" : "[ Edit Schema ]",
+            name: "ssg_schema_toggle",
             label: node._isEditMode ? "[ Lock Schema ]" : "[ Edit Schema ]",
             value: null,
             callback: () => {
                 node._isEditMode = !node._isEditMode;
                 node.properties.is_locked = !node._isEditMode;
 
-                const nextLabel = node._isEditMode ? "[ Lock Schema ]" : "[ Edit Schema ]";
-                lockButton.name = nextLabel;
-                lockButton.label = nextLabel;
+                lockButton.label = node._isEditMode ? "[ Lock Schema ]" : "[ Edit Schema ]";
 
                 if (typeof node.onWidgetChanged === "function") {
                     node.onWidgetChanged(lockButton.name, lockButton.value, null, lockButton);
@@ -523,7 +593,7 @@ export function setupSmartGate(nodeType, nodeData, app) {
                     node.inputs.forEach((input, idx) => {
                         input.name = `SSG_${idx}`;
                         if (input.link !== null && input.link !== undefined) {
-                            const link = getGraphLink(app, node, input.link);
+                            const link = getGraphLink(node?.graph, input.link, app?.graph);
                             if (link) {
                                 const resolved = findTrueUpstreamAnchor(app, node, link.origin_id, link.origin_slot);
                                 input.label = resolved.name;
@@ -549,9 +619,9 @@ export function setupSmartGate(nodeType, nodeData, app) {
                     const isLoopActive = !!node.properties.injection_loop;
 
                     if (channelName) {
-                        registerChannel(`${channelName}_TX`, currentTracks, genWidget?.value || 1, false, !isLoopActive);
-                        registerChannel(`${channelName}_RX`, currentTracks, genWidget?.value || 1, false, !isLoopActive);
-                        registerGateLoopState(channelName, isLoopActive);
+                        registerChannel(`${channelName}_TX`, currentTracks, genWidget?.value || 1, false, !isLoopActive, node);
+                        registerChannel(`${channelName}_RX`, currentTracks, genWidget?.value || 1, false, !isLoopActive, node);
+                        registerGateLoopState(channelName, isLoopActive, node);
                     }
                 }
 
@@ -604,10 +674,10 @@ export function setupSmartGate(nodeType, nodeData, app) {
                     node.properties.injection_loop = activeVal;
                     const channelName = node.properties.channel_id;
                     if (channelName) {
-                        registerGateLoopState(channelName, activeVal);
+                        registerGateLoopState(channelName, activeVal, node);
                     }
                     node.updateGateBannerState();
-                    forceNetworkUpdate(app);
+                    if (isNodeOnActiveCanvas(node, app)) forceNetworkUpdate(app);
                     if (node.graph) {
                         node.graph._version = (node.graph._version || 0) + 1;
                         node.graph.setDirtyCanvas(true, true);
@@ -625,11 +695,11 @@ export function setupSmartGate(nodeType, nodeData, app) {
 
                 const channelName = node.properties.channel_id;
                 if (channelName) {
-                    registerGateLoopState(channelName, activeVal);
+                    registerGateLoopState(channelName, activeVal, node);
                 }
 
                 node.updateGateBannerState();
-                forceNetworkUpdate(app);
+                if (isNodeOnActiveCanvas(node, app)) forceNetworkUpdate(app);
 
                 if (node.graph) {
                     node.graph._version = (node.graph._version || 0) + 1;
@@ -655,33 +725,43 @@ export function setupSmartGate(nodeType, nodeData, app) {
         node.refreshSlotLayout();
         node.updateGateBannerState();
         updateNodeBounds(node, SSG_DEFAULT_WIDTH, 140);
+        syncNodeCanvasRedraw(node, app);
 
-        setTimeout(() => {
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        } else if (isNodeOnActiveCanvas(node, app)) {
             forceNetworkUpdate(app);
             if (node.graph) node.graph.setDirtyCanvas(true, true);
-        }, 50);
+        }
     };
 
     const origOnRemoved = nodeType.prototype.onRemoved;
     nodeType.prototype.onRemoved = function () {
+        const node = this;
+        const hostGraph = node.graph;
+        const chanId = node.properties?.channel_id;
+        const pipeRegistry = getCanvasStateForNode(node, app).pipeRegistry;
+
         if (origOnRemoved) origOnRemoved.apply(this, arguments);
 
-        const node = this;
-        const chanId = node.properties?.channel_id;
-
-        if (chanId) {
-            delete window.SSG_PipeRegistry[`${chanId}_TX`];
-            delete window.SSG_PipeRegistry[`${chanId}_RX`];
+        if (chanId && pipeRegistry) {
+            delete pipeRegistry[`${chanId}_TX`];
+            delete pipeRegistry[`${chanId}_RX`];
         }
 
-        setTimeout(() => {
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                hostGraph || node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        } else if (!node.graph || isNodeOnActiveCanvas(node, app)) {
             forceNetworkUpdate(app);
-        }, 30);
-    };
-
-    const origOnDrawForeground = nodeType.prototype.onDrawForeground;
-    nodeType.prototype.onDrawForeground = function (ctx) {
-        if (origOnDrawForeground) origOnDrawForeground.apply(this, arguments);
+        }
     };
 }
 
@@ -726,6 +806,14 @@ export function setupSmartGateRelay(nodeType, nodeData, app) {
         }
         const targetHeight = Math.max(80, (node.outputs ? node.outputs.length * 20 : 0) + 95);
         updateNodeBounds(node, SSG_DEFAULT_WIDTH, targetHeight);
+
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        }
     };
 
     const origOnNodeCreated = nodeType.prototype.onNodeCreated;
@@ -757,8 +845,8 @@ export function setupSmartGateRelay(nodeType, nodeData, app) {
         node.updateRelayBannerState = function () {
             const chW = node.widgets?.find(w => w.name === "channel");
             const targetChan = chW?.value || node.properties?.bound_channel || "Available";
-            const record = getChannelRecord(targetChan);
-            const isBypassed = isChannelBypassed(targetChan);
+            const record = getChannelRecord(targetChan, node);
+            const isBypassed = isChannelBypassed(targetChan, node);
 
             let displayText = `CH: ${targetChan}`;
             let bannerColor = SSG_COLOR_NOMINAL; // Tier 0 Nominal: Native ComfyUI
@@ -799,7 +887,7 @@ export function setupSmartGateRelay(nodeType, nodeData, app) {
             const targetChannel = chW?.value;
             if (!targetChannel || targetChannel === "Available" || targetChannel === "Unavailable") return;
 
-            const record = getChannelRecord(targetChannel);
+            const record = getChannelRecord(targetChannel, node);
             if (!record || !record.tracks) return;
 
             const existingLinksMap = new Map();
@@ -826,7 +914,7 @@ export function setupSmartGateRelay(nodeType, nodeData, app) {
                 if (savedLinks) {
                     newSlot.links = savedLinks;
                     savedLinks.forEach(linkId => {
-                        const graphLink = getGraphLink(app, node, linkId);
+                        const graphLink = getGraphLink(node?.graph, linkId, app?.graph);
                         if (graphLink) {
                             graphLink.origin_slot = idx;
                         }
@@ -923,11 +1011,6 @@ export function setupSmartGateRelay(nodeType, nodeData, app) {
         node.updateRelayBannerState();
         updateNodeBounds(node, SSG_DEFAULT_WIDTH, 100);
     };
-
-    const origOnDrawForeground = nodeType.prototype.onDrawForeground;
-    nodeType.prototype.onDrawForeground = function (ctx) {
-        if (origOnDrawForeground) origOnDrawForeground.apply(this, arguments);
-    };
 }
 
 // ==========================================================================
@@ -970,11 +1053,11 @@ export function setupSmartGateReturn(nodeType, nodeData, app) {
 
         // Return Self-Healing Pre-Hydration Check
         if (node._ssgBoundChannel && savedTracks.length > 0) {
-            const curRec = getChannelRecord(node._ssgBoundChannel);
+            const curRec = getChannelRecord(node._ssgBoundChannel, node);
             if (!curRec) {
                 const cleanBase = node._ssgBoundChannel.replace(/_RX$/, "");
-                const isBypassed = isChannelBypassed(cleanBase);
-                registerChannel(node._ssgBoundChannel, savedTracks, node._ssgBoundGeneration || 1, false, isBypassed);
+                const isBypassed = isChannelBypassed(cleanBase, node);
+                registerChannel(node._ssgBoundChannel, savedTracks, node._ssgBoundGeneration || 1, false, isBypassed, node);
             }
         }
 
@@ -984,6 +1067,14 @@ export function setupSmartGateReturn(nodeType, nodeData, app) {
         }
         const targetHeight = Math.max(80, (node.inputs ? node.inputs.length * 20 : 0) + 95);
         updateNodeBounds(node, SSG_DEFAULT_WIDTH, targetHeight);
+
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        }
     };
 
     const origOnNodeCreated = nodeType.prototype.onNodeCreated;
@@ -1015,8 +1106,8 @@ export function setupSmartGateReturn(nodeType, nodeData, app) {
         node.updateReturnBannerState = function () {
             const chW = node.widgets?.find(w => w.name === "channel");
             const targetChan = chW?.value || node.properties?.bound_channel || "Available";
-            const record = getChannelRecord(targetChan);
-            const isBypassed = isChannelBypassed(targetChan);
+            const record = getChannelRecord(targetChan, node);
+            const isBypassed = isChannelBypassed(targetChan, node);
 
             let displayText = `CH: ${targetChan}`;
             let bannerColor = SSG_COLOR_NOMINAL; // Tier 0 Nominal: Native ComfyUI
@@ -1060,7 +1151,7 @@ export function setupSmartGateReturn(nodeType, nodeData, app) {
             const targetChannel = chW?.value;
             if (!targetChannel || targetChannel === "Available" || targetChannel === "Unavailable") return;
 
-            const record = getChannelRecord(targetChannel);
+            const record = getChannelRecord(targetChannel, node);
             if (!record || !record.tracks) return;
 
             const existingLinksMap = new Map();
@@ -1086,7 +1177,7 @@ export function setupSmartGateReturn(nodeType, nodeData, app) {
                 const savedLink = existingLinksMap.get(newSlot._trackIdx) || existingLinksMap.get(cleanName);
                 if (savedLink !== undefined) {
                     newSlot.link = savedLink;
-                    const graphLink = getGraphLink(app, node, savedLink);
+                    const graphLink = getGraphLink(node?.graph, savedLink, app?.graph);
                     if (graphLink) {
                         graphLink.target_slot = idx;
                     }
@@ -1197,10 +1288,5 @@ export function setupSmartGateReturn(nodeType, nodeData, app) {
         refreshGateDropdown(node, app, "_RX");
         node.updateReturnBannerState();
         updateNodeBounds(node, SSG_DEFAULT_WIDTH, 100);
-    };
-
-    const origOnDrawForeground = nodeType.prototype.onDrawForeground;
-    nodeType.prototype.onDrawForeground = function (ctx) {
-        if (origOnDrawForeground) origOnDrawForeground.apply(this, arguments);
     };
 }

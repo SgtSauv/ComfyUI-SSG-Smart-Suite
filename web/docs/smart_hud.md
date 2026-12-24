@@ -2,27 +2,59 @@
 
 The **SSG Command Deck & Smart HUD** is the centralized operations terminal for the SSG Custom Node Ecosystem. It provides real-time canvas telemetry, wireless channel inspection, dynamic diagnostics, instant node dispensaries, and viewport navigation across both the root canvas and nested subgraphs.
 
-> For execution models, topological loop quarantine, or PyTorch tensor buffer details, consult the **[SSG Smart Suite README](docs/README.md)** and the **[SSG Master System Architecture Manual](docs/manual.md)**.
+> For execution models, topological loop quarantine, or PyTorch tensor buffer details, consult the **[SSG Smart Suite README](../../README.md)** and the **[SSG Master System Architecture Manual](manual.md)**.
 
 ---
 
-## 1. Access & Deck Activation
+## 1. Access, Deck Activation & Viewport Clamping
 
-* **Hot-Key Toggle:** Press **Alt + S** anywhere on the canvas to open or close the Command Deck HUD.
-* **Canvas Button:** Click the floating **SSG HUD** button anchored at the top-right of the viewport.
-* **Smart Visibility Guard:** The HUD interface and its toggle button automatically mount only when at least one active `SSG*` node exists on the canvas. If all SSG nodes are removed, the HUD quietly unmounts to keep your workspace clean.
-* **Draggable Frame:** Click and drag the header title bar (**SSG COMMAND DECK**) to relocate the HUD anywhere across your workspace.
+* **Hot-Key Toggle:** Press **Alt + S** (or your custom shortcut configured under ComfyUI **Settings → SSG Suite → SSG HUD Toggle Shortcut Key**) anywhere on the canvas to open or close the Command Deck HUD.
+* **Draggable Floating Canvas Button:** Click the floating **SSG HUD** badge to toggle the HUD, drag it anywhere on screen (persisted across restarts), or double-click it to reset its default position.
+* **Smart Visibility Guard:** By default, the HUD interface and floating badge mount automatically whenever at least one active `SSG*` node exists on the canvas and quietly unmount when all SSG nodes are removed. Enable **Settings → SSG Suite → Always Show SSG HUD Floating Badge on Canvas** to keep the badge accessible on blank or non-SSG canvases as well.
+* **Draggable Frame & Row Trim:** Click and drag the header title bar (**SSG COMMAND DECK**) to relocate the compact **`310px`**-wide HUD anywhere on your workspace (double-click the header to reset its position). Condensed row and category spacing keeps the deck compact within `max-height: 84vh`.
+* **Automatic Viewport Clamping:** Whenever categories, track drawers, telemetry meters, or the Node Dispensary expand, the HUD automatically adjusts upward so it stays inside the visible viewport without clipping past the bottom edge.
+* **Per-Workflow & Global Persistence:**
+  * **Saved per workflow:** Open state, panel position, collapsed categories, custom row order, node ID visibility, meters toggle, and dispensary toggle persist right inside each workflow across refreshes, cold starts, and multi-tab switches.
+  * **Saved globally (browser storage):** Floating toggle badge position, media feed settings, and meter display units persist across all workflows.
 
 ---
 
-## 2. Header Controls & Telemetry Toggles
+## 2. Header Controls, Telemetry Meters & Execution Bezel
 
-The top control tray exposes global deck utilities:
+The top control tray exposes global deck utilities (left to right):
 
-* **# (Toggle Native Node IDs):** Toggles ComfyUI native graph node IDs across all HUD titles, receiver drawers, and context teleport menus (supports scoped subgraph syntax like `#89:12`). Persists across browser restarts via local storage.
-* **? (Documentation Deck):** Opens the offline modal containing this HUD guide, the complete suite README, the master architecture manual, and any installed Smart Module appliance documentation.
-* **× (Close Deck):** Collapses the HUD frame.
-* **Filter & Search Bar:** Real-time search input filtering channels, custom node titles, assigned module types, and raw channel IDs.
+* **`D` (Dispensary Dock Toggle):** Toggles visibility of the bottom **Node Dispensary** dock (replaces the legacy filter/search bar). Saved per workflow and triggers automatic bottom-up viewport clamping when expanded or collapsed.
+* **`%` (System Telemetry Meters Toggle):** Shows or hides the 5-cell live hardware telemetry bar (**CPU**, **RAM**, **GPU**, **VRAM**, **TEMP**); visibility is saved per workflow. Click any meter cell to cycle its display unit (`%` / `GB`, `%` / `W`, `°C` / `°F`), with cyan/orange/red load thresholds and global unit preferences saved in browser storage.
+* **`A` (Smart Assistant Toggle — Pack 2 Only):** Mounts or dismounts the wireless zero-VRAM **SSG Smart Assistant** supervisor node (lights up Mint Green while active). **Pack 2 Visibility Note:** The **`A` button** only appears when **`ComfyUI-SSG-Smart-Modules` (Pack 2)** is installed; Pack 1 standalone hides it automatically.
+* **`#` (Toggle Native Node IDs):** Toggles ComfyUI native graph node IDs across all HUD titles, receiver drawers, and context teleport menus using compact `#nodeId` format without `[ ]` brackets (supports scoped subgraph syntax like `#89:12`). Saved per workflow.
+* **`?` (Documentation Deck):** Opens the offline Hub Document Viewer containing this HUD guide, the complete suite README, the master architecture manual, and any installed Smart Module manuals, NetHub Matrix, and Saved Overrides viewer.
+* **`×` (Close Deck):** Collapses the HUD frame.
+* **SSG Execution Timer, Feed & Purge Bezel:** Sits above the Dispensary dock in a symmetric 3-column layout:
+  * **Left (`FEED` + Gear Icon):** Toggles the opt-in native **SSG Media Feed** (images + videos). Enable **Settings → SSG Suite → Smart HUD → Enable SSG Media Feed** (default **`OFF`**) to activate it; while disabled, the `FEED` button remains visible but dimmed with a tooltip pointing to Settings.
+  * **Gear Icon (Feed Settings Modal):** Opens a compact modal persisting all preferences in browser storage:
+    * **Layout & Cap:** **Display Mode** (`Overlay (Float)` / `Push (Resize)`), **Feed Size**, **Dock Edge** (`bottom` / `top` / `left` / `right`), and **Item Count Cap** (up to **`500`**).
+    * **Filters & Audio:** **Media Filter** (`All` / `Images Only` / `Videos Only`), **Feed Source** (`All` / `Saved Only` to exclude temporary previews), **Video Audio Default** (muted/OFF), **Completion Chime** (OFF), and **Clear Feed**.
+  * **Center (Cyan Execution Timer):** Strictly centered live run duration readout (`00:00.00`). Legacy model-family readout and HUD model sniffing have been removed.
+  * **Right (`PURGE` + `[ V | + | R ]`):** Gray **`PURGE`** label beside the slimmed **VRAM (`V`)**, **Linked (`+`)**, and **RAM (`R`)** memory purge capsule.
+  * **`Ctrl + Alt + Shift` → `MASTER RESET` (Pack 2 Only):** When **`ComfyUI-SSG-Smart-Modules` (Pack 2)** is installed, holding **`Ctrl + Alt + Shift`** transforms the `PURGE` cluster into a pulsing red **`MASTER RESET`** button. Clicking it opens a confirmation dialog before wiping saved telemetry (`model_pairings.json`, `module_defaults.json`) and resetting active Pack 2 modules back to fresh Model Matrix / drop-in defaults. Hidden and inactive on Pack 1 standalone.
+
+### 2.1 Native SSG Media Feed Controls & Actions
+* **Overlay vs. Push Display Modes:** Defaults to **`Overlay (Float)`** (floats over the canvas). Switching to **`Push (Resize)`** reserves space along the active dock edge—shrinking the ComfyUI canvas cleanly in both Vue Nodes 2.0 and Classic mode so nothing is covered—and restores the full viewport automatically when hidden or disabled.
+* **Compact Count-Only Title Bar:** Displays a live item count badge (omitting the redundant `"SSG FEED"` label) alongside **Gear**, **CLR**, and **Close** so narrow vertical docks never cramp or wrap.
+* **Single-Axis Smooth Scroller (Cap `500`):** Docks to `bottom` or `top` (horizontal scroll, newest on left) or `left` or `right` (vertical scroll, newest on top), holding up to **`500`** items. Mouse wheel smoothly scrolls along the active axis without zooming the canvas.
+* **Smart Idle Snap-Back (~15s):** Hovering or scrolling pauses auto-scroll so new generations never yank your position; after ~15 seconds of inactivity the strip smoothly returns to the newest item.
+* **Video Cards:** Render alongside images with a corner play icon and mute/unmute button honoring your audio default. Hovering **~0.5s** plays inline; leaving pauses in place without resetting playback position.
+* **Lightbox Zoom/Pan & Auto-Follow:** Click any thumbnail to open the lightbox preview (**`Left`/`Right`** arrows step through items, **`Esc`** closes). Use **mouse wheel zoom (`1x`–`8x`)**, **click-and-drag pan** while zoomed, and **double-click** (or the **`100%`** reset button) to snap back to fit; zoom resets cleanly when switching items. The minimal icon-forward bottom bar wraps the **full filename** alongside the exact **resolution** readout (e.g., `1024 × 1024`, shown once loaded), and exposes **`Auto-follow`** (persisted toggle), **`100%`**, **`Open`**, **`Desktop`** (images only), and **`Close`**.
+* **Windows Actions:** Available from card hover icons and the lightbox toolbar—**Open Location** and **Set as Desktop** (images only). Both actions are restricted strictly to ComfyUI's `output` and `temp` directories.
+
+---
+
+## 2.5 Multi-Tab Isolation & Clean Refreshes
+
+Each open workflow tab is tracked independently so switching tabs or loading large graphs stays fast and flicker-free:
+
+* **Per-Tab Isolation:** Every open workflow tab keeps its own separate Pipe, Socket, and HUD state. Background tabs update in isolation without bleeding nodes, channels, or badges into the active tab.
+* **Batched Cold-Start & Tab-Switch Updates:** While a workflow is loading or switching tabs, redundant per-node refreshes are grouped into a single clean update pass (with a brief safety fallback) so everything renders smoothly without flicker or stale state.
 
 ---
 
@@ -46,26 +78,38 @@ The HUD continuously tracks and dispenses these 9 foundational suite nodes:
 
 ## 4. Interaction Contracts & Operating Procedures
 
-### Single-Click: Canvas Halo Beacons
-Clicking anywhere on a channel row toggles an active, pulsating canvas beacon around every transmitter, receiver, and companion module assigned to that channel:
-* Resolves true visual coordinates via `node.getBounding()` on modern engines, eliminating clipped outlines on dense widget stacks.
-* Highlights container nodes with dashed halo boundaries if the targeted receiver is nested inside a collapsed Subgraph (`⚡ [SUBGRAPH LINK]`).
-* Clicking the row a second time extinguishes the halo.
+### Name-Only Click & Modifier-Key Controls
+Row click actions trigger strictly on the **module name** (clicking empty row space between the name and right-hand pills does nothing; there is no double-click soft bypass or `Shift+Click` rename):
+* **`Click` (on module name):** Toggles an active, pulsating cyan canvas halo around the transmitter, receiver, and companion module assigned to that channel. Renders instantly on the upper **`overlayCtx`** layer under Vue Nodes 2.0 and on the base canvas in Classic mode, including container highlights and subgraph link badges (`⚡ [SUBGRAPH LINK]`) for collapsed subgraphs. Click the name again to extinguish the halo.
+* **`Ctrl+Click` (on module name):** Toggles **Bypass Module** (soft bypass — bypasses the module itself without bypassing the socket).
+* **`Ctrl+Alt+Click` (on module name):** Toggles **Bypass Socket** (hard bypass — bypasses the socket wiring and its paired module together).
 
-### Double-Click: Inline Node Renaming
-Double-clicking a channel row opens an instant rename prompt:
-* Accepts up to 16 characters for clean HUD rendering.
-* Updates the node's canvas title and internal custom title property in real time.
-* For **SSG Smart Tag** nodes, double-clicking edits the broadcast tag name directly.
+### Bypass Overlays & Dimming
+Bypassed rows render a centered, full-row transparent overlay displaying:
+* **`HARD BYPASSED`** (red) — when the socket and paired module are hard-bypassed.
+* **`SOFT BYPASSED`** (orange) — when only the module is soft-bypassed.
+Both states apply **color-preserving dimming** so underlying pills and bus lane hues remain clearly legible.
 
-### Right-Click: Unified Context Command Deck
-Right-clicking any channel row opens a contextual command deck:
-* **Rename Node:** Opens the 16-character renaming interface.
-* **Lock / Edit Schema:** Toggles schema editing states without needing to locate the node on the canvas.
-* **Spawn Receiver / Module:** Direct spawner command matching the channel state.
-* **Focus Master Node:** Teleports and centers the canvas camera directly onto the primary transmitter.
-* **Focus Receiver [#ID]:** Direct camera jump to any downstream Satellite, Relay, or Return tied to the channel.
-* **Datatype (Tags Only):** Inline dropdown menu to change datatype overrides (`AUTO`, `WILDCARD`, `MODEL`, `CLIP`, `VAE`, `LATENT`, `IMAGE`, `CONDITIONING`, etc.) on the fly.
+### Per-Lane Bus Colors (`B0`–`B5`) & Row Trim
+* **Borderless Dim-Translucent Pills:** Bus lanes **`B0`–`B5`** render as matching borderless dim-translucent pills across the Command Deck and companion modals (**Slate**, **Cyan**, **Mint**, **Lavender**, **Pale Rose**, **Muted Yellow**).
+* **Collision Warning:** Conflicting bus assignments surface a prominent orange collision warning.
+* **Compact Row Trim:** `310px` HUD width with `#nodeId` labels without `[ ]` brackets.
+
+### Pipeline Ordering & Drag-and-Drop Reorder
+* **Topological Pipeline Order:** Rows are ordered upstream → downstream across links, Pipe/Router→Satellite hops, Gate loops, and subgraphs.
+* **Manual Reorder (`6px` Grip Handle):** Drag any row by its minimal **`6px` grip handle** to reorder within its category (persisted per workflow in `app.graph.extra.ssg_hud`).
+* **Reset Order:** Use the right-click context menu option to reset custom ordering back to automatic pipeline order.
+
+### Right-Click: Context Command Deck
+Right-clicking any channel row opens the streamlined context menu:
+* **`Rename Module`** *(rename lives in the context menu only)*
+* *Divider*
+* **`Bypass Module`** *(hint: `Ctrl+Click`)*
+* **`Bypass Socket`** *(hint: `Ctrl+Alt+Click`)*
+* *Divider*
+* **`Focus Socket`**
+* **`Focus Module`**
+* Additional context actions (such as reset to pipeline order when customized, schema lock/edit, spawners, or Tag datatype overrides) appear as applicable to the node type.
 
 ### Drawer Expansion (▶ Chevron)
 Clicking the chevron arrow on the right side of a row expands the track manifest drawer:
@@ -91,13 +135,14 @@ The Command Deck acts as an onboard flight recorder. Channel rows continuously a
 
 ---
 
-## 6. Zero-Plumbing Quick-Palette Dispensary
+## 6. Zero-Plumbing Quick-Palette Dispensary (`D` Toggle)
 
-Anchored at the bottom of the HUD, the **Node Dispensary** allows instant node creation without searching context menus:
+Anchored at the bottom of the HUD (and toggled on or off anytime via the **`D`** header button), the **Node Dispensary** allows instant node creation without searching context menus:
 
-* Click any node chip on the bottom dock (**Pipe, Satellite, Router, Gate, Relay, Return, Socket, Vault, Tag**).
-* The unassigned node instantiates immediately and attaches directly to your mouse cursor.
-* Move your mouse anywhere on the canvas and click once to place the node.
+* **Pack 1 Core Grid (3×3 — 9 Slots):** Always exposes the 9 foundational Pack 1 nodes (**Pipe, Satellite, Router, Vault, Gate, Relay, Return, Tag, Socket**). Note that **SSG Smart Socket** (`Socket`) is part of Pack 1 and is always present.
+* **Pack 2 Expansion Grid (4×3 — 12 Slots, Pack 2 Only):** When **`ComfyUI-SSG-Smart-Modules` (Pack 2)** is installed, the dock automatically expands to a 4×3 grid adding the Smart Modules-specific dispensary items: **`Model Aud.`** (`SSGModelAudition`), **`LoRA Aud.`** (`SSGLoraAudition`), and the **12th encrypted slot**. None of these Pack 2 items (nor the **`A`** Smart Assistant header button) appear when running Pack 1 standalone.
+* **Locked 12th Dispensary Slot (`🔒 ???`):** Renders as a locked crimson chip labeled **`🔒 ???`** that is currently corrupted and locked—you will need to find a way to unlock it.
+* **Cursor-Attached Drop:** Click any active chip to instantiate an unassigned node attached directly to your mouse cursor, then move anywhere on the canvas and click once to place it.
 
 ---
 

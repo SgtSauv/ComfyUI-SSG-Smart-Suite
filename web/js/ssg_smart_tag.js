@@ -11,47 +11,13 @@ import {
     sanitizeAndTruncateText,
     findTrueUpstreamAnchor,
     findGraphAndNode,
+    getGraphLink,
     syncIncomingProperties,
     updateNodeBounds,
     forceNetworkUpdate
 } from "./ssg_core_utils.js";
 import { createSSGDOMBanner, SSG_COLOR_NOMINAL } from "./ssg_dom_banner.js";
-
-/**
- * Multi-layer graph link finder supporting subgraphs, local graphs, and root graph maps.
- */
-function getGraphLink(app, node, linkId) {
-    if (linkId == null) return null;
-    const strId = String(linkId);
-
-    if (node?.graph?.links) {
-        const localLinks = node.graph.links;
-        if (Array.isArray(localLinks)) {
-            const found = localLinks.find(l => l && String(l.id) === strId);
-            if (found) return found;
-        } else if (typeof localLinks === "object") {
-            if (localLinks[linkId]) return localLinks[linkId];
-            for (const k in localLinks) {
-                if (localLinks[k] && String(localLinks[k].id) === strId) return localLinks[k];
-            }
-        }
-    }
-
-    if (app?.graph?.links) {
-        const rootLinks = app.graph.links;
-        if (Array.isArray(rootLinks)) {
-            const found = rootLinks.find(l => l && String(l.id) === strId);
-            if (found) return found;
-        } else if (typeof rootLinks === "object") {
-            if (rootLinks[linkId]) return rootLinks[linkId];
-            for (const k in rootLinks) {
-                if (rootLinks[k] && String(rootLinks[k].id) === strId) return rootLinks[k];
-            }
-        }
-    }
-
-    return null;
-}
+import { SSG_HydrationEngine } from "./engines/ssg_hydration_engine.js";
 
 /**
  * Traverses downstream connections leaving this Tag and updates connected SSG nodes.
@@ -66,7 +32,7 @@ function notifyDownstreamTargets(app, tagNode) {
     const visitedNodes = new Set();
 
     function propagate(linkId) {
-        const link = getGraphLink(app, tagNode, linkId);
+        const link = getGraphLink(tagNode?.graph, linkId, app?.graph);
         if (!link || link.target_id == null) return;
 
         const targetResult = findGraphAndNode(app, tagNode, link.target_id);
@@ -115,14 +81,17 @@ export function setupSmartTag(nodeType, nodeData, app) {
 
         updateNodeBounds(node, SSG_DEFAULT_WIDTH, 110);
 
-        // Phase 2 Deserialization Guard: Wait for LiteGraph to populate graph.links
-        setTimeout(() => {
-            if (typeof node.updateTagSlotState === "function") {
-                node.updateTagSlotState();
-            }
-            notifyDownstreamTargets(app, node);
-            if (node.graph) node.graph.setDirtyCanvas(true, true);
-        }, 60);
+        // Coalesced Hydration Refresh: Wait for LiteGraph to finish populating graph.links
+        const hydrationEngine = (typeof window !== "undefined" && window.SSG_HydrationEngine) || SSG_HydrationEngine;
+        if (hydrationEngine) {
+            hydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        } else {
+            forceNetworkUpdate(app, { target: node, network: true, hud: true, dropdowns: true });
+        }
     };
 
     const origOnNodeCreated = nodeType.prototype.onNodeCreated;
@@ -188,7 +157,7 @@ export function setupSmartTag(nodeType, nodeData, app) {
             const isConnected = linkId !== null && linkId !== undefined;
 
             if (isConnected) {
-                const link = getGraphLink(app, node, linkId);
+                const link = getGraphLink(node?.graph, linkId, app?.graph);
                 if (link) {
                     const resolved = findTrueUpstreamAnchor(app, node, link.origin_id, link.origin_slot);
                     upstreamType = resolved.type || "*";
@@ -236,6 +205,10 @@ export function setupSmartTag(nodeType, nodeData, app) {
             }
         };
 
+        node._ssgNotifyDownstream = () => {
+            notifyDownstreamTargets(app, node);
+        };
+
         // Deterministic Slot Assembly: [Slot 0: DOM Banner, Slot 1: Tag Name, Slot 2: Type Override, ...Remaining]
         const remainingWidgets = (node.widgets || []).filter(
             w => w !== domBannerWidget && w !== tagWidget && w !== typeWidget
@@ -250,10 +223,5 @@ export function setupSmartTag(nodeType, nodeData, app) {
 
         node.updateTagSlotState();
         updateNodeBounds(node, SSG_DEFAULT_WIDTH, 110);
-    };
-
-    const origOnDrawForeground = nodeType.prototype.onDrawForeground;
-    nodeType.prototype.onDrawForeground = function (ctx) {
-        if (origOnDrawForeground) origOnDrawForeground.apply(this, arguments);
     };
 }

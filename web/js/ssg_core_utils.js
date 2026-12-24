@@ -4,6 +4,8 @@
 // File: /web/js/ssg_core_utils.js
 // ==========================================================================
 
+import { SSG_HydrationEngine } from "./engines/ssg_hydration_engine.js";
+
 export const SSG_DEFAULT_WIDTH = 250;
 
 // Semantic Diagnostic & Identity Palette (Calibrated Neon Specification)
@@ -25,81 +27,149 @@ export const DIAGNOSTIC_TIERS = {
     TIER_3_RED: SSG_COLOR_RUBY_RED
 };
 
-if (!window.SSG_PipeRegistry) {
-    window.SSG_PipeRegistry = {};
+// ==========================================================================
+// PER-CANVAS ISOLATION ENGINE (canvas_id Partitioning Across Multi-Tab Graphs)
+// ==========================================================================
+
+window.SSG_CANVASES = window.SSG_CANVASES || {};
+window._SSG_GraphCanvasIdMap = window._SSG_GraphCanvasIdMap || new WeakMap();
+window._SSG_CanvasIdOwners = window._SSG_CanvasIdOwners || new Map();
+window._SSG_CanvasIdSeq = window._SSG_CanvasIdSeq || 0;
+
+function createEmptyBusChannels() {
+    return { 0: {}, 1: {}, 2: {}, 3: {}, 4: {}, 5: {} };
 }
+
+export function resolveRootGraph(graph) {
+    if (!graph || typeof graph !== "object") return null;
+    let curr = graph;
+    const visited = new Set();
+    while (curr && !visited.has(curr)) {
+        visited.add(curr);
+        const parentGraph =
+            curr._subgraph_node?.graph ||
+            curr.parent_node?.graph ||
+            curr._parent_graph ||
+            (curr.rootGraph && curr.rootGraph !== curr ? curr.rootGraph : null);
+        if (!parentGraph || parentGraph === curr) break;
+        curr = parentGraph;
+    }
+    return curr;
+}
+
+export function getCanvasIdForGraph(graph) {
+    const root = resolveRootGraph(graph);
+    if (!root) return "ssg_canvas_default";
+
+    const idMap = window._SSG_GraphCanvasIdMap;
+    const owners = window._SSG_CanvasIdOwners;
+
+    const cached = idMap.get(root);
+    if (cached) {
+        return cached;
+    }
+
+    window._SSG_CanvasIdSeq = (window._SSG_CanvasIdSeq || 0) + 1;
+    const rand = Math.random().toString(36).slice(2, 6);
+    const candidateId = `ssg_canvas_${Date.now().toString(36)}_${window._SSG_CanvasIdSeq.toString(36)}_${rand}`;
+
+    idMap.set(root, candidateId);
+    owners.set(candidateId, typeof WeakRef !== "undefined" ? new WeakRef(root) : root);
+
+    return candidateId;
+}
+
+export function getCanvasState(canvasId) {
+    const cleanId = (canvasId && typeof canvasId === "string") ? canvasId : "ssg_canvas_default";
+    window.SSG_CANVASES = window.SSG_CANVASES || {};
+    if (!window.SSG_CANVASES[cleanId]) {
+        window.SSG_CANVASES[cleanId] = {
+            canvasId: cleanId,
+            pipeRegistry: {},
+            socketRegistry: {},
+            bus: { channels: createEmptyBusChannels() },
+            activeHighlights: new Set()
+        };
+    } else {
+        const st = window.SSG_CANVASES[cleanId];
+        if (!st.pipeRegistry) st.pipeRegistry = {};
+        if (!st.socketRegistry) st.socketRegistry = {};
+        if (!st.bus) st.bus = { channels: createEmptyBusChannels() };
+        if (!st.bus.channels) st.bus.channels = createEmptyBusChannels();
+        if (st.bus.channels[0] === undefined) st.bus.channels[0] = {};
+        if (!st.activeHighlights) st.activeHighlights = new Set();
+    }
+    return window.SSG_CANVASES[cleanId];
+}
+
+export function getActiveCanvasId(appInstance = null) {
+    const activeApp = appInstance || window.app;
+    if (activeApp?.graph) return getCanvasIdForGraph(activeApp.graph);
+    return window.SSG_ACTIVE_CANVAS_ID || "ssg_canvas_default";
+}
+
+export function getActiveCanvasState(appInstance = null) {
+    return getCanvasState(getActiveCanvasId(appInstance));
+}
+
+export function getCanvasIdForNode(node, appInstance = null) {
+    if (node?.graph) return getCanvasIdForGraph(node.graph);
+    return getActiveCanvasId(appInstance);
+}
+
+export function getCanvasStateForNode(node, appInstance = null) {
+    return getCanvasState(getCanvasIdForNode(node, appInstance));
+}
+
+export function getCanvasStateForTarget(targetOrGraph = null, appInstance = null) {
+    if (targetOrGraph && typeof targetOrGraph === "object") {
+        if (targetOrGraph.graph) return getCanvasState(getCanvasIdForGraph(targetOrGraph.graph));
+        const isNode = typeof targetOrGraph.type === "string" || typeof targetOrGraph.comfyClass === "string" || Array.isArray(targetOrGraph.widgets);
+        if (!isNode && (Array.isArray(targetOrGraph._nodes) || Array.isArray(targetOrGraph.nodes) || targetOrGraph.links || targetOrGraph.extra)) {
+            return getCanvasState(getCanvasIdForGraph(targetOrGraph));
+        }
+    }
+    return getActiveCanvasState(appInstance);
+}
+
+export function isNodeOnActiveCanvas(node, appInstance = null) {
+    if (!node || !node.graph) return false;
+    const activeApp = appInstance || window.app;
+    if (!activeApp?.graph) return true;
+    return getCanvasIdForGraph(node.graph) === getCanvasIdForGraph(activeApp.graph);
+}
+
+export function syncActiveCanvasGlobals(appInstance = null) {
+    const state = getActiveCanvasState(appInstance);
+    window.SSG_ACTIVE_CANVAS_ID = state.canvasId;
+    window.SSG_PipeRegistry = state.pipeRegistry;
+    window.SSG_SocketRegistry = state.socketRegistry;
+    window.SSG_ActiveHighlights = state.activeHighlights;
+    if (!window.SSG_BUS) {
+        window.SSG_BUS = { channels: state.bus.channels };
+    } else {
+        window.SSG_BUS.channels = state.bus.channels;
+    }
+    return state;
+}
+
+window.SSG_CanvasManager = {
+    resolveRootGraph,
+    getCanvasIdForGraph,
+    getCanvasState,
+    getActiveCanvasId,
+    getActiveCanvasState,
+    getCanvasIdForNode,
+    getCanvasStateForNode,
+    getCanvasStateForTarget,
+    isNodeOnActiveCanvas,
+    syncActiveCanvasGlobals
+};
+
+syncActiveCanvasGlobals(null);
 
 if (!window.SSG_ModuleRegistry) {
     window.SSG_ModuleRegistry = {};
-}
-
-if (!window.SSG_SocketRegistry) {
-    window.SSG_SocketRegistry = {};
-}
-
-if (!window.SSG_ActiveHighlights) {
-    window.SSG_ActiveHighlights = new Set();
-}
-
-// Global cached frontend version resolved from backend telemetry
-window.SSG_CachedFrontendVersion = null;
-
-/**
- * Asynchronously hydrates the frontend engine version from the backend API route.
- * Guarantees ground-truth version resolution across all distribution models.
- */
-export async function syncBackendFrontendVersion() {
-    if (window.SSG_CachedFrontendVersion) return window.SSG_CachedFrontendVersion;
-    try {
-        const res = await fetch("/ssg/suite/frontend_version");
-        if (res.ok) {
-            const data = await res.json();
-            if (data && data.frontend_version) {
-                window.SSG_CachedFrontendVersion = String(data.frontend_version).trim().replace(/^v/, "");
-                return window.SSG_CachedFrontendVersion;
-            }
-        }
-    } catch (e) {
-        console.warn("[SSG] Telemetry version sync unreachable, using fallback heuristics:", e);
-    }
-    return null;
-}
-
-// Immediate boot fetch
-syncBackendFrontendVersion();
-
-/**
- * Semver comparison engine anchored to backend ground-truth telemetry.
- * Returns true if current frontend >= targetVersion.
- * In Nodes 2.0 (Vue active) where version < 1.53.6, returns false.
- */
-export function isFrontendVersionAtLeast(targetVersion = "1.53.6", appInstance = null) {
-    const isNodes2 = !!window.__VUE__ || !!document.querySelector(".comfyui-vue-root, #vue-app, [data-comfy-root]");
-
-    // Classic canvas always supports dynamic LiteGraph widget drawing
-    if (!isNodes2) {
-        return true;
-    }
-
-    const liveVersion = window.SSG_CachedFrontendVersion;
-    if (!liveVersion || liveVersion === "0.0.0" || liveVersion === "Unknown") {
-        // Fallback: If in Nodes 2.0 and version is indeterminate, lock down to static for safety
-        return false;
-    }
-
-    const parseParts = (v) => v.replace(/^v/, "").split(".").map(n => parseInt(n, 10) || 0);
-    const currParts = parseParts(liveVersion);
-    const targetParts = parseParts(targetVersion);
-
-    const len = Math.max(currParts.length, targetParts.length);
-    for (let i = 0; i < len; i++) {
-        const curr = currParts[i] || 0;
-        const target = targetParts[i] || 0;
-        if (curr > target) return true;
-        if (curr < target) return false;
-    }
-
-    return true;
 }
 
 /**
@@ -147,109 +217,62 @@ export function updateNodeBounds(node, width, height) {
     }
 }
 
-/**
- * Non-breaking compatibility export for legacy companion modules.
- * Latches state without performing DOM/Canvas2D breaking border strokes.
- */
-export function drawSSGWarningOutline(node, ctx, tierColor) {
-    if (!node) return;
-    node._ssgDiagnosticTier = tierColor || null;
+function findLinkInCollection(links, linkId, strId) {
+    if (!links) return null;
+    if (typeof links.get === "function") {
+        const direct = links.get(linkId) ?? links.get(Number(linkId)) ?? links.get(strId);
+        if (direct) return direct;
+        for (const val of links.values()) {
+            if (val && String(val.id) === strId) return val;
+        }
+        return null;
+    }
+    if (Array.isArray(links)) {
+        return links.find(l => l && String(l.id) === strId) || null;
+    }
+    if (typeof links === "object") {
+        if (links[linkId]) return links[linkId];
+        if (links[strId]) return links[strId];
+        for (const k in links) {
+            if (links[k] && String(links[k].id) === strId) return links[k];
+        }
+    }
+    return null;
 }
 
 /**
- * Universal Slot 0 Status Banner Drawing Primitive (Legacy Canvas 2D Fallback).
- * Retained strictly for third-party companion modules; primary suite uses ssg_dom_banner.js.
+ * Universal graph link lookup supporting Array, Object, and Map `graph.links`
+ * across Classic ComfyUI, Nodes 2.0, and nested Subgraphs.
  */
-export function drawSSGWidgetBanner(ctx, widgetWidth, y, displayText, tierColor = null, customAccent = null, nodeRef = null) {
-    const margin = (typeof LiteGraph !== "undefined" && LiteGraph.NODE_WIDGET_MARGIN)
-        ? LiteGraph.NODE_WIDGET_MARGIN
-        : 15;
+export function getGraphLink(graph, linkId, fallbackGraph = null) {
+    if (linkId == null) return null;
+    const strId = String(linkId);
 
-    const hostWidth = (widgetWidth && widgetWidth > 40)
-        ? widgetWidth
-        : ((nodeRef && nodeRef.size && nodeRef.size[0]) ? (nodeRef.size[0] - (margin * 2)) : 190);
-
-    const drawWidth = Math.max(hostWidth - (margin * 2), 20);
-    const drawHeight = 22;
-    const drawY = y + 2;
-
-    const defaultStroke = (typeof LiteGraph !== "undefined" && LiteGraph.WIDGET_OUTLINE_COLOR)
-        ? LiteGraph.WIDGET_OUTLINE_COLOR
-        : "#333b46";
-    const defaultText = (typeof LiteGraph !== "undefined" && LiteGraph.NODE_TEXT_COLOR)
-        ? LiteGraph.NODE_TEXT_COLOR
-        : "#cccccc";
-
-    const stroke = tierColor || customAccent || defaultStroke;
-    const fillText = tierColor || customAccent || defaultText;
-
-    ctx.save();
-
-    ctx.fillStyle = "#0f1216";
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1.0;
-    ctx.shadowBlur = 0;
-    ctx.shadowColor = "transparent";
-
-    ctx.beginPath();
-    ctx.roundRect(margin, drawY, drawWidth, drawHeight, [4]);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.font = "bold 11px 'Courier New', monospace";
-    ctx.textBaseline = "middle";
-
-    const maxTextWidth = drawWidth - 12;
-
-    if (displayText.endsWith(" [A]") || displayText.endsWith(" [B]")) {
-        const isBankB = displayText.endsWith(" [B]");
-        const baseText = displayText.slice(0, -4);
-        const badgeText = isBankB ? "[B]" : "[A]";
-
-        let totalBaseWidth = ctx.measureText(baseText + " ").width;
-        let badgeWidth = ctx.measureText(badgeText).width;
-        let totalRequiredWidth = totalBaseWidth + badgeWidth;
-
-        if (totalRequiredWidth > maxTextWidth && maxTextWidth > 0) {
-            const scale = Math.max(maxTextWidth / totalRequiredWidth, 0.75);
-            ctx.font = `bold ${Math.floor(11 * scale)}px 'Courier New', monospace`;
-            totalBaseWidth = ctx.measureText(baseText + " ").width;
-            badgeWidth = ctx.measureText(badgeText).width;
+    const candidates = [];
+    const pushCandidate = (g) => {
+        if (g && typeof g === "object" && !candidates.includes(g)) {
+            candidates.push(g);
         }
+    };
 
-        const startX = margin + (drawWidth / 2) - ((totalBaseWidth + badgeWidth) / 2);
-
-        ctx.textAlign = "left";
-        ctx.fillStyle = fillText;
-        ctx.fillText(baseText + " ", startX, drawY + (drawHeight / 2));
-
-        ctx.fillStyle = isBankB ? SSG_COLOR_ICE_BLUE : fillText;
-        ctx.fillText(badgeText, startX + totalBaseWidth, drawY + (drawHeight / 2));
-    } else {
-        let stringWidth = ctx.measureText(displayText).width;
-        let textToDraw = displayText;
-
-        if (stringWidth > maxTextWidth && maxTextWidth > 0) {
-            const scale = maxTextWidth / stringWidth;
-            if (scale >= 0.75) {
-                const fontSize = Math.floor(11 * scale);
-                ctx.font = `bold ${fontSize}px 'Courier New', monospace`;
-            } else {
-                ctx.font = "bold 9px 'Courier New', monospace";
-                while (textToDraw.length > 4 && ctx.measureText(textToDraw + "…").width > maxTextWidth) {
-                    textToDraw = textToDraw.slice(0, -1);
-                }
-                textToDraw = textToDraw + "…";
-            }
-        }
-
-        ctx.fillStyle = fillText;
-        ctx.textAlign = "center";
-        ctx.fillText(textToDraw, margin + (drawWidth / 2), drawY + (drawHeight / 2));
+    pushCandidate(graph);
+    if (graph) {
+        pushCandidate(resolveRootGraph(graph));
+    }
+    pushCandidate(fallbackGraph);
+    if (fallbackGraph) {
+        pushCandidate(resolveRootGraph(fallbackGraph));
+    }
+    if (typeof window !== "undefined" && window.app?.graph) {
+        pushCandidate(window.app.graph);
     }
 
-    ctx.restore();
+    for (const g of candidates) {
+        const found = findLinkInCollection(g.links, linkId, strId) || findLinkInCollection(g._links, linkId, strId);
+        if (found) return found;
+    }
+
+    return null;
 }
 
 export function getAllGraphNodes(targetGraph) {
@@ -397,7 +420,7 @@ export function findTrueUpstreamAnchor(app, callingNode, originNodeId, originSlo
     if (originNode.type === "Reroute") {
         if (originNode.inputs && originNode.inputs[0] && originNode.inputs[0].link !== null) {
             const linkId = originNode.inputs[0].link;
-            const linkObj = currentGraph.links ? (Array.isArray(currentGraph.links) ? currentGraph.links.find(l => l && String(l.id) === String(linkId)) : currentGraph.links[linkId]) : null;
+            const linkObj = getGraphLink(currentGraph, linkId, app?.graph);
             if (linkObj) {
                 return findTrueUpstreamAnchor(app, originNode, linkObj.origin_id, linkObj.origin_slot);
             }
@@ -422,7 +445,7 @@ export function findTrueUpstreamAnchor(app, callingNode, originNodeId, originSlo
         if (!resolvedType || resolvedType === "AUTO") {
             const tagInputLink = originNode.inputs?.[0]?.link;
             if (tagInputLink !== null && tagInputLink !== undefined) {
-                const innerLink = currentGraph.links ? (Array.isArray(currentGraph.links) ? currentGraph.links.find(l => l && String(l.id) === String(tagInputLink)) : currentGraph.links[tagInputLink]) : null;
+                const innerLink = getGraphLink(currentGraph, tagInputLink, app?.graph);
                 if (innerLink) {
                     const upstream = findTrueUpstreamAnchor(app, originNode, innerLink.origin_id, innerLink.origin_slot);
                     resolvedType = upstream.type || "*";
@@ -464,7 +487,7 @@ export function findTrueUpstreamAnchor(app, callingNode, originNodeId, originSlo
             const parentInput = parentNode.inputs[inputIdx];
             if (parentInput && parentInput.link != null) {
                 const parentGraph = parentNode.graph || app.graph;
-                const outerLink = parentGraph.links ? (Array.isArray(parentGraph.links) ? parentGraph.links.find(l => l && String(l.id) === String(parentInput.link)) : parentGraph.links[parentInput.link]) : null;
+                const outerLink = getGraphLink(parentGraph, parentInput.link, app?.graph);
                 if (outerLink) {
                     return findTrueUpstreamAnchor(app, parentNode, outerLink.origin_id, outerLink.origin_slot);
                 }
@@ -529,11 +552,16 @@ export function findTrueUpstreamAnchor(app, callingNode, originNodeId, originSlo
     };
 }
 
-export function scanActiveBroadcasters(app) {
-    if (!app?.graph) return [];
+export function scanActiveBroadcasters(app, targetGraph = null) {
+    const graph = targetGraph ? resolveRootGraph(targetGraph) : (app?.graph ? resolveRootGraph(app.graph) : null);
+    if (!graph) return [];
 
+    const canvasId = getCanvasIdForGraph(graph);
+    const isActive = !app?.graph || canvasId === getActiveCanvasId(app);
+    const canvasState = isActive ? syncActiveCanvasGlobals(app) : getCanvasState(canvasId);
+    const pipeRegistry = canvasState.pipeRegistry;
     const activeChannels = new Set();
-    const allNodes = getAllGraphNodes(app.graph);
+    const allNodes = getAllGraphNodes(graph);
 
     for (const node of allNodes) {
         if (!node) continue;
@@ -550,52 +578,63 @@ export function scanActiveBroadcasters(app) {
         }
     }
 
-    for (const chan in window.SSG_PipeRegistry) {
+    for (const chan in pipeRegistry) {
         if (!activeChannels.has(chan)) {
-            delete window.SSG_PipeRegistry[chan];
+            delete pipeRegistry[chan];
         }
     }
 
     return Array.from(activeChannels);
 }
 
-export function scanActiveSockets(app) {
-    if (!app?.graph) return [];
+export function scanActiveSockets(app, targetGraph = null) {
+    const graph = targetGraph ? resolveRootGraph(targetGraph) : (app?.graph ? resolveRootGraph(app.graph) : null);
+    if (!graph) return [];
 
+    const canvasId = getCanvasIdForGraph(graph);
+    const isActive = !app?.graph || canvasId === getActiveCanvasId(app);
+    const canvasState = isActive ? syncActiveCanvasGlobals(app) : getCanvasState(canvasId);
+    const socketRegistry = canvasState.socketRegistry;
     const activeSocketIds = new Set();
-    const allNodes = getAllGraphNodes(app.graph);
+    const allNodes = getAllGraphNodes(graph);
 
     for (const node of allNodes) {
         if (node && node.type === "SSGSmartSocket") {
             const chanId = node.properties?.channel_id;
             if (chanId) {
                 activeSocketIds.add(chanId);
-                window.SSG_SocketRegistry[chanId] = {
+                const lane = node.properties?.bus_lane !== undefined ? node.properties.bus_lane : 1;
+                const isDormant = !!node._isDormant || lane === 0;
+                socketRegistry[chanId] = {
                     node: node,
                     module_id: node.properties?.module_id || null,
                     channel_id: chanId,
-                    bypass: !!node.properties?.bypass
+                    bus_lane: lane,
+                    bus_role: node.properties?.bus_role || (isDormant ? "PARKED" : "ACTIVE"),
+                    is_dormant: isDormant,
+                    bypass: !!node.properties?.bypass || node.mode === 4
                 };
             }
         }
     }
 
-    for (const chan in window.SSG_SocketRegistry) {
+    for (const chan in socketRegistry) {
         if (!activeSocketIds.has(chan)) {
-            delete window.SSG_SocketRegistry[chan];
+            delete socketRegistry[chan];
         }
     }
 
     return Array.from(activeSocketIds);
 }
 
-export function registerChannel(channelName, tracks, explicitGen = null, is_editing = false, is_bypassed = false) {
+export function registerChannel(channelName, tracks, explicitGen = null, is_editing = false, is_bypassed = false, targetNodeOrGraph = null) {
     if (!channelName || channelName === "UNASSIGNED") return;
 
-    const currentRecord = window.SSG_PipeRegistry[channelName] || { generation: 0 };
+    const pipeRegistry = getCanvasStateForTarget(targetNodeOrGraph).pipeRegistry;
+    const currentRecord = pipeRegistry[channelName] || { generation: 0 };
     const nextGen = explicitGen !== null ? explicitGen : currentRecord.generation + 1;
 
-    window.SSG_PipeRegistry[channelName] = {
+    pipeRegistry[channelName] = {
         tracks: [...tracks],
         generation: nextGen,
         is_editing: is_editing,
@@ -604,46 +643,74 @@ export function registerChannel(channelName, tracks, explicitGen = null, is_edit
     };
 }
 
-export function registerGateLoopState(channelBaseName, isLoopActive) {
+export function registerGateLoopState(channelBaseName, isLoopActive, targetNodeOrGraph = null) {
     if (!channelBaseName) return;
+    const pipeRegistry = getCanvasStateForTarget(targetNodeOrGraph).pipeRegistry;
     const isBypassed = !isLoopActive;
-    if (window.SSG_PipeRegistry[`${channelBaseName}_TX`]) {
-        window.SSG_PipeRegistry[`${channelBaseName}_TX`.trim()].is_bypassed = isBypassed;
+    if (pipeRegistry[`${channelBaseName}_TX`]) {
+        pipeRegistry[`${channelBaseName}_TX`.trim()].is_bypassed = isBypassed;
     }
-    if (window.SSG_PipeRegistry[`${channelBaseName}_RX`]) {
-        window.SSG_PipeRegistry[`${channelBaseName}_RX`.trim()].is_bypassed = isBypassed;
+    if (pipeRegistry[`${channelBaseName}_RX`]) {
+        pipeRegistry[`${channelBaseName}_RX`.trim()].is_bypassed = isBypassed;
     }
 }
 
-export function isChannelBypassed(channelName) {
-    if (!channelName || !window.SSG_PipeRegistry) return false;
-    const record = window.SSG_PipeRegistry[channelName];
+export function isChannelBypassed(channelName, targetNodeOrGraph = null) {
+    if (!channelName) return false;
+    const pipeRegistry = getCanvasStateForTarget(targetNodeOrGraph).pipeRegistry;
+    if (!pipeRegistry) return false;
+    const record = pipeRegistry[channelName];
     if (record && record.is_bypassed === true) return true;
 
     const baseName = channelName.replace(/_TX$/, "").replace(/_RX$/, "");
-    const baseTx = window.SSG_PipeRegistry[`${baseName}_TX`];
+    const baseTx = pipeRegistry[`${baseName}_TX`];
     if (baseTx && baseTx.is_bypassed === true) return true;
 
     return false;
 }
 
-export function getChannelRecord(channelName) {
-    return window.SSG_PipeRegistry[channelName] || null;
+export function getChannelRecord(channelName, targetNodeOrGraph = null) {
+    const pipeRegistry = getCanvasStateForTarget(targetNodeOrGraph).pipeRegistry;
+    return pipeRegistry?.[channelName] || null;
 }
 
 export function checkSchemaGenerationMismatch(node, channelName) {
-    const record = getChannelRecord(channelName);
+    const record = getChannelRecord(channelName, node);
     if (!record) return false;
     return node._ssgBoundGeneration !== undefined && node._ssgBoundGeneration !== record.generation;
 }
 
-export function forceNetworkUpdate(app) {
-    if (app?.graph) {
-        hydrateSSGNetwork(app);
-        scanActiveBroadcasters(app);
-        scanActiveSockets(app);
+export function forceNetworkUpdate(app, options = {}) {
+    const target = options?.target || options?.node || options?.graph || app?.graph || null;
+    const engine = (typeof window !== "undefined" && window.SSG_HydrationEngine) || SSG_HydrationEngine;
 
-        const allNodes = getAllGraphNodes(app.graph);
+    if (engine && options?.immediate !== true) {
+        engine.requestCoalescedRefresh(
+            target,
+            {
+                network: options?.network !== false,
+                hud: options?.hud !== false,
+                dropdowns: options?.dropdowns !== false
+            },
+            app
+        );
+        return;
+    }
+
+    const isTargetNode = target && (typeof target.type === "string" || typeof target.comfyClass === "string" || Array.isArray(target.widgets));
+    const targetGraph = (target && !isTargetNode && (Array.isArray(target._nodes) || Array.isArray(target.nodes) || target.links || target.extra))
+        ? resolveRootGraph(target)
+        : (target?.graph ? resolveRootGraph(target.graph) : (app?.graph ? resolveRootGraph(app.graph) : null));
+
+    if (targetGraph) {
+        const canvasId = getCanvasIdForGraph(targetGraph);
+        const isActive = !app?.graph || canvasId === getActiveCanvasId(app);
+        const canvasState = isActive ? syncActiveCanvasGlobals(app) : getCanvasState(canvasId);
+        hydrateSSGNetwork(app, targetGraph);
+        scanActiveBroadcasters(app, targetGraph);
+        scanActiveSockets(app, targetGraph);
+
+        const allNodes = getAllGraphNodes(targetGraph);
 
         for (const node of allNodes) {
             if (!node) continue;
@@ -669,17 +736,28 @@ export function forceNetworkUpdate(app) {
             }
         }
 
-        if (typeof window.SSG_updateHUDState === "function") {
+        if (isActive && typeof window !== "undefined" && typeof window.SSG_updateHUDState === "function") {
             window.SSG_updateHUDState(app);
         }
 
-        app.graph.setDirtyCanvas(true, true);
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+            window.dispatchEvent(new CustomEvent("ssg:network_updated", {
+                detail: { canvas_id: canvasState.canvasId }
+            }));
+        }
+
+        targetGraph.setDirtyCanvas?.(true, true);
     }
 }
 
-export function hydrateSSGNetwork(app) {
-    if (!app?.graph) return;
-    const allNodes = getAllGraphNodes(app.graph);
+export function hydrateSSGNetwork(app, targetGraph = null) {
+    const graph = targetGraph ? resolveRootGraph(targetGraph) : (app?.graph ? resolveRootGraph(app.graph) : null);
+    if (!graph) return;
+    const canvasId = getCanvasIdForGraph(graph);
+    const isActive = !app?.graph || canvasId === getActiveCanvasId(app);
+    const canvasState = isActive ? syncActiveCanvasGlobals(app) : getCanvasState(canvasId);
+    const pipeRegistry = canvasState.pipeRegistry;
+    const allNodes = getAllGraphNodes(graph);
 
     for (const node of allNodes) {
         if (!node) continue;
@@ -695,7 +773,7 @@ export function hydrateSSGNetwork(app) {
                 if (channelName && manifestStr) {
                     try {
                         const tracks = JSON.parse(manifestStr);
-                        registerChannel(channelName, tracks, genW?.value || 1, false, false);
+                        registerChannel(channelName, tracks, genW?.value || 1, false, false, node);
                     } catch (e) {
                         console.warn("[SSG] Failed to parse manifest during hydration:", e);
                     }
@@ -722,8 +800,8 @@ export function hydrateSSGNetwork(app) {
                 if (channelName && manifestStr) {
                     try {
                         const tracks = JSON.parse(manifestStr);
-                        registerChannel(`${channelName}_TX`, tracks, genW?.value || 1, false, !isLoopActive);
-                        registerChannel(`${channelName}_RX`, tracks, genW?.value || 1, false, !isLoopActive);
+                        registerChannel(`${channelName}_TX`, tracks, genW?.value || 1, false, !isLoopActive, node);
+                        registerChannel(`${channelName}_RX`, tracks, genW?.value || 1, false, !isLoopActive, node);
                     } catch (e) {
                         console.warn("[SSG] Failed to parse Gate manifest during hydration:", e);
                     }
@@ -731,7 +809,7 @@ export function hydrateSSGNetwork(app) {
             }
 
             if (channelName) {
-                registerGateLoopState(channelName, isLoopActive);
+                registerGateLoopState(channelName, isLoopActive, node);
             }
         } else if (node.type === "SSGSmartTag" || node.comfyClass === "SSGSmartTag") {
             if (typeof node.updateTagSlotState === "function") {
@@ -745,12 +823,12 @@ export function hydrateSSGNetwork(app) {
         if (node.type === "SSGSmartSatellite" || node.type === "SSGSmartGateRelay" || node.type === "SSGSmartGateReturn") {
             const channelW = node.widgets?.find(w => w.name === "channel");
             const targetChannel = channelW?.value || node.properties?.bound_channel;
-            if (targetChannel && window.SSG_PipeRegistry[targetChannel]) {
-                const record = window.SSG_PipeRegistry[targetChannel];
+            if (targetChannel && pipeRegistry[targetChannel]) {
+                const record = pipeRegistry[targetChannel];
                 node._ssgBoundGeneration = record.generation;
             }
         }
     }
 
-    app.graph.setDirtyCanvas(true, true);
+    graph.setDirtyCanvas?.(true, true);
 }

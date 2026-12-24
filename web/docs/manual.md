@@ -1,7 +1,7 @@
-# SSG Smart Suite V4.0: Master Specification & System Architecture Manual
+# SSG Smart Suite V4.5.0: Master Specification & System Architecture Manual
 
-**Designation:** SSG Custom Node Ecosystem (V4.0 Nodes 2.0 Architectural Baseline)  
-**Target Environments:** ComfyUI Official Frontend (`v1.52.7`) / ComfyUI Nightly (`v1.55.5`+)  
+**Designation:** SSG Custom Node Ecosystem (V4.5.0 Nodes 2.0 Architectural Baseline)  
+**Target Environments:** ComfyUI Core (`0.50.0` / 0.5x) & `comfyui_frontend_package` (`1.62.3`)  
 **Execution Foundation:** Python PyTorch Runtime + LiteGraph Canvas Engine
 
 ---
@@ -32,7 +32,7 @@ To prevent serialization desynchronization between LiteGraph's index-based widge
 * **Slot 3+ [Hardware Toggles]:** `toggle` widget (`BOOLEAN`) serializing operational modes (`injection_loop`, `router_switch`, `flush_switch`, `cache_switch`).
 
 ### 1.4 Universal Geometric Bounding Resolution
-In ComfyUI Nodes 2.0 (`v1.55.5`), CSS container padding and widget margins decouple the actual rendered visual bounding box from legacy `[node.size]` arrays.
+In ComfyUI Nodes 2.0 (`comfyui_frontend_package` `1.62.3` / Core `0.50.0`), CSS container padding and widget margins decouple the actual rendered visual bounding box from legacy `[node.size]` arrays.
 * The halo beacon engine queries `[node.getBounding()]` on active canvas nodes.
 * `[node.getBounding()]` returns true canvas coordinates `[min_x, min_y, total_width, total_height]`, preventing outline clipping on nodes containing complex widget stacks (`SSGSmartPipe`, `SSGSmartTag`, `SSGSmartVault`).
 * For legacy LiteGraph environments lacking `[node.getBounding()]`, calculation falls back to `[node.pos[0], node.pos[1] - titleHeight, node.size[0], node.size[1] + titleHeight]`.
@@ -73,7 +73,7 @@ When dynamic inputs are connected in `[Edit Mode]`, `[findTrueUpstreamAnchor]` t
 5. **Fallback Type Reflection:** Uses the native LiteGraph output slot label; if unavailable, falls back to the declared uppercase datatype string (`MODEL`, `LATENT`, `IMAGE`, `CONDITIONING`, etc.).
 
 ### 3.2 Dynamic Pin Naming Latency Workaround
-In Nodes 2.0 (`v1.52.7`), asynchronous connection events may cause the visual slot label of the final connected pin to remain an empty wildcard dot (`"◦"`) until a canvas redraw occurs. Clicking the slot once or cycling `[Lock Schema]` forces an immediate geometry sync.
+In older Nodes 2.0 builds (addressed in `comfyui_frontend_package` `1.62.3` / Core `0.50.0`), asynchronous connection events could cause the visual slot label of the final connected pin to remain an empty wildcard dot (`"◦"`) until a canvas redraw occurred. If seen, clicking the slot once or cycling `[Lock Schema]` forces an immediate geometry sync.
 
 ---
 
@@ -192,32 +192,55 @@ Universal inline transceiver that morphs its physical I/O layout to match extern
 
 ## 6. SSG Command Deck HUD Specification
 
-### 6.1 HUD Core Architecture & Keybinds
-The Command Deck HUD operates as an interactive telemetry and node dispensary layer, toggled via **`Alt + S`** or the floating canvas button.
-* **Native ComfyUI Node IDs (`#`):** Toggled via the `#` header button. Renders verified node IDs across channel rows, drawers, and context menus (including subgraph prefixes like `89:12`). Preference persists in `[localStorage.getItem("ssg_hud_show_node_ids")]`.
-* **Telemetry Bubbling:** Unresolved warnings and critical faults from Satellites, Relays, Returns, or Sockets bubble up to their parent channel row in the HUD.
-* **Pin-Point Halo Beacons:** Clicking a channel row toggles canvas halos around all transmitters, receivers, and modules bound to that channel. Halos pulse at `[0.55 + Math.sin(time) * 0.25]` alpha and render corner markers aligned to `[node.getBounding()]`.
+> For the complete operator reference, consult **[SSG Command Deck & Smart HUD Manual](smart_hud.md)**.
 
-### 6.2 Zero-Plumbing Quick-Palette Dispensary
-The bottom dock features instant-spawning chips for all suite node types:
-* Clicking a chip instantiates the node attached to the mouse cursor using `[attachNodeToCursor]`.
-* Nodes drop onto the canvas on the next mouse click.
-* **Single-Pair Guard (Gates):** Master Gates enforce a single-pair rule (`canSpawnRx: !hasPair`). The HUD disables the `[RX]` button if a Relay/Return pair is already active on the canvas for that gate.
+### 6.1 Access, Header Controls & Canvas-Scoped Hydration
+The Command Deck HUD is toggled via **`Alt + S`** (customizable via `SSGSuite.HudShortcut`) or the draggable, viewport-clamped floating **SSG HUD** badge (`SSGSuite.AlwaysShowHud` keeps it visible on blank/non-SSG canvases). The header bar uses a compact **`310px`** width with condensed vertical spacing (`max-height: 84vh`) and automatic bottom-up viewport clamping. Workflow-scoped HUD state (`isOpen`, panel position, collapsed categories, custom row order, `showNodeIds`, `showMeters`, `showDispensary`) persists directly in **`app.graph.extra.ssg_hud`**—surviving refreshes, cold starts, and multi-tab switches via ComfyUI's native browser cache and saved workflow JSON, with zero `canvas_id` baked into saved `.json` files. Global preferences (floating toggle pill position, media feed settings, meter display units, etc.) remain in `localStorage`.
+* **`D` (Dispensary Dock Toggle):** Shows/hides the bottom Node Dispensary (persisted per workflow in `app.graph.extra.ssg_hud`).
+* **`%` (Hardware Telemetry Meters):** Toggles the 5-cell **CPU / RAM / GPU / VRAM / TEMP** bar (visibility persisted per workflow in `app.graph.extra.ssg_hud`); click any cell to cycle units (`%`/`GB`, `%`/`W`, `°C`/`°F`, unit prefs in `localStorage`).
+* **`A` (Smart Assistant — Pack 2 Only):** Mounts/dismounts the wireless **SSG Smart Assistant** supervisor node (hidden on Pack 1 standalone).
+* **`#` (Native Node IDs):** Persists verified graph node IDs per workflow in `app.graph.extra.ssg_hud` across rows, drawers, and menus using compact `#nodeId` format without `[ ]` brackets (including subgraph prefixes like `#89:12`).
+* **`?` (Offline Docs Deck) / `×` (Close):** Opens bundled Suite/Module manuals, NetHub Matrix, and Saved Overrides, or closes the deck.
+* **SSG Execution Timer, Feed & Purge Bezel:** Symmetric 3-column bar—**Left:** **`FEED`** button (dimmed until `SSG.SmartHUD.EnableFeed` is turned on under `Settings → SSG Suite → Smart HUD`) + adjacent **Gear** icon opening the Feed Settings modal (`displayMode`, `size`, `maxItems` up to `500`, `dock`, `filter`, `sourceFilter` `All`/`Saved Only`, `videoAudioDefault`, `completionChime`, `Clear Feed`); **Center:** strictly centered cyan execution timer (legacy model-family readout and HUD model taxonomy removed); **Right:** gray **`PURGE`** label beside the slimmed `[ V | + | R ]` purge capsule. Holding **`Ctrl + Alt + Shift`** (Pack 2 only) swaps `PURGE` into a pulsing red **`MASTER RESET`** button with confirmation modal dispatching `ssg:master_reset_request`.
+* **Native SSG Media Feed (`ssg_hud_feed_engine.js`):** Opt-in, zero-dependency image + video feed listening to `executed` events and rendering via `/view`. Supports **Overlay (Float)** and **Push (Resize)** display modes (default `overlay`; Push reserves space cleanly across both Nodes 2.0 `.comfyui-body-*` slots and Classic LiteGraph root padding with debounced `resize` events and full cleanup on close), compact count-only title bar, 4-edge docking (`bottom`/`top` horizontal, `left`/`right` vertical), cap up to **`500`** items, **`All` / `Saved Only`** source filtering (hiding `type === "temp"` previews without discarding them), smooth single-axis wheel scrolling, ~15s idle snap-back, 0.5s hover inline video playback (pauses in place on leave + corner mute toggle), minimal icon-forward lightbox preview (`Left`/`Right`/`Esc`, wheel zoom `1x`–`8x`, click-and-drag pan, double-click / `100%` reset, full filename + exact resolution readout with no `X / Y` counter, persisted **`Auto-follow`** toggle), and path-safe Windows routes (**Open Location** via `POST /ssg/feed/open_in_explorer`, **Set as Desktop** via `POST /ssg/feed/set_desktop`).
+* **Canvas-Scoped Hydration (`ssg_hydration_engine.js`):** Isolates registries strictly by `canvas_id` and coalesces cold-start/tab-switch refreshes (`250ms` safety watchdog) to prevent cross-tab bleed and render flicker.
+
+### 6.2 Row Interactions, Bypass Overlays & Context Command Deck
+* **Name-Only Click & Modifier-Key Controls:** Actions trigger strictly when clicking the **module name** (clicking empty row space between the name and right-hand pills does nothing; there is no double-click soft bypass or `Shift+Click` rename):
+  * **`Click` (on module name):** Toggles pulsing cyan halo beacons aligned to `[node.getBounding()]`. Instant rendering on the upper `overlayCtx` layer under Vue Nodes 2.0 and on the base canvas in Classic mode, including dashed container highlights and link badges for collapsed subgraphs.
+  * **`Ctrl+Click` (on module name):** Toggles **Bypass Module** (soft bypass — bypasses the module itself without bypassing the socket).
+  * **`Ctrl+Alt+Click` (on module name):** Toggles **Bypass Socket** (hard bypass — bypasses the socket wiring and its paired module together).
+* **Bypass Overlays & Color-Preserving Dimming:** Bypassed rows render a centered, full-row transparent overlay displaying red **`HARD BYPASSED`** or orange **`SOFT BYPASSED`** with color-preserving dimming so underlying pills and bus lane hues remain legible.
+* **Per-Lane Bus Colors (`B0`–`B5`):** Borderless dim-translucent pills (**Slate, Cyan, Mint, Lavender, Pale Rose, Muted Yellow**) matching across the Command Deck and companion modals, with a prominent orange collision warning on conflicts.
+* **Pipeline Ordering & Drag-and-Drop Reorder:** Rows sort topologically upstream → downstream across links, Pipe/Router→Satellite hops, Gate loops, and subgraphs. Each row includes a minimal **`6px` grip handle** for per-category drag-and-drop reordering, with a right-click option to reset back to pipeline order.
+* **Right-Click Context Menu:**
+  * **`Rename Module`** *(rename lives in the context menu only)*
+  * *Divider*
+  * **`Bypass Module`** *(hint: `Ctrl+Click`)*
+  * **`Bypass Socket`** *(hint: `Ctrl+Alt+Click`)*
+  * *Divider*
+  * **`Focus Socket`**
+  * **`Focus Module`**
+  * Plus a reset-to-pipeline-order action when a custom row order is active, and standard schema/tag/spawner controls on applicable node types.
+
+### 6.3 Node Dispensary & Contextual Spawners
+* **3×3 Core / 4×3 Pack 2 Expansion:** Always exposes the 9 Pack 1 nodes (**Pipe, Satellite, Router, Vault, Gate, Relay, Return, Tag, Socket**). Installing **Pack 2** expands the dock to 4×3 with **`Model Aud.`**, **`LoRA Aud.`**, and the locked **`🔒 ???`** 12th slot (currently corrupted and locked—find a way to unlock it).
+* **Cursor-Attached Spawning & Guards:** Clicking any active chip runs `[attachNodeToCursor]`. Row buttons provide pre-bound **`[RX]`** (Satellites or single-pair Gate Relay/Return) and **`[MOD]`** (1:1 Socket companion module) spawning.
 
 ---
 
 ## 7. Migration, Upgrades & Compatibility Matrix
 
-### 7.1 V3.5 to V4.0 Migration (Widget Desynchronization)
-* **Breaking Change:** V4.0 standardizes internal widget indexing into a deterministic 4-slot structure. 
+### 7.1 V3.5 to V4.0+ Migration (Widget Desynchronization)
+* **Breaking Change:** V4.0+ (retained in V4.5.0) standardizes internal widget indexing into a deterministic 4-slot structure. 
 * **Impact:** Workflows saved in V3.5 or earlier will experience widget value desynchronization (e.g., boolean toggles shifted into dropdown indices).
 * **Resolution:** Open saved workflows, verify toggle positions (`injection_loop`, `router_switch`, `flush_switch`, `cache_switch`), re-select dropdown channels if unassigned, and re-save the workflow.
 
 ### 7.2 Frontend Engine Compatibility Matrix
 
-| Engine Feature | Official Frontend (`v1.52.7`) | Nightly Frontend (`v1.55.5`+) |
+| Engine Feature | Legacy Frontends (Pre-`1.62.3`) | Verified Baseline (Core `0.50.0` / Frontend `1.62.3`) |
 | :--- | :--- | :--- |
 | **Halo Outlines** | Uses fallback `[node.size]` geometry. | Uses native `[node.getBounding()]` resolution. |
-| **Dynamic Pin Latency** | Last connected pin requires single click to refresh name. | Resolved natively in engine core. |
+| **Dynamic Pin Latency** | Last connected pin may require a single click to refresh name. | Resolved natively in engine core. |
 | **Button Label Updates** | Falls back to static labels via `[checkDynamicButtonSupport]`. | Live dynamic label mutating supported natively. |
 | **Widget Hierarchy** | Fixed 4-slot array structure enforced. | Fixed 4-slot array structure enforced. |

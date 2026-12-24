@@ -1,10 +1,4 @@
-// ==========================================================================
-// SSG CUSTOM NODE ECOSYSTEM (V4 ARCHITECTURE)
-// Module: SSG Smart HUD & Command Deck (Transmitter Directory & Telemetry)
-// File: /web/js/ssg_smart_hud.js
-// Status: Array-Normalized Multi-Pill Cluster Ingestion & Bus Transceiver Directory
-// ==========================================================================
-
+import { api } from "../../../scripts/api.js";
 import {
     SSG_DEFAULT_WIDTH,
     getAllGraphNodes,
@@ -12,15 +6,73 @@ import {
     toggleChannelHighlight,
     isChannelHighlighted,
     getChannelRecord,
-    registerChannel,
     sanitizeAndTruncateText,
     forceNetworkUpdate,
     findTrueUpstreamAnchor,
-    updateNodeBounds
+    getGraphLink,
+    getCanvasIdForGraph,
+    syncActiveCanvasGlobals
 } from "./ssg_core_utils.js";
 import { isTransceiverModule } from "./ssg_smart_socket.js";
+import {
+    openDocsModal,
+    fetchSuiteMetadata,
+    getCachedSuiteVersion
+} from "./engines/ssg_docs_engine.js";
+import {
+    installCanvasHaloRenderer,
+    syncHaloPulseLoop,
+    buildCrtTimerBezel,
+    initCrtExecutionTelemetry,
+    setFeedButtonState
+} from "./engines/ssg_hud_overlay_engine.js";
+import {
+    initMediaFeed,
+    setMediaFeedEnabled,
+    toggleMediaFeed,
+    isMediaFeedOpen,
+    openFeedSettingsModal
+} from "./engines/ssg_hud_feed_engine.js";
+import {
+    spawnBoundSatellite,
+    spawnBoundGatePair,
+    spawnBoundModule,
+    buildBusPillButton,
+    buildDispensaryDock,
+    refreshDispensaryDock
+} from "./engines/ssg_hud_bus_helper.js";
+import { SSG_HydrationEngine } from "./engines/ssg_hydration_engine.js";
+import { createHUDStyles } from "./engines/ssg_hud_styles.js";
+import {
+    createMasterResetState,
+    isPack2ModulesInstalled,
+    isMasterResetChordHeld,
+    syncMasterResetCluster,
+    setMasterResetArmed
+} from "./engines/ssg_hud_master_reset.js";
+import {
+    createMetersState,
+    updateHudMetersDisplay,
+    buildMetersBar,
+    shouldPollMetrics,
+    stopMetricsPolling,
+    fetchHudMetricsNow,
+    syncMetricsPolling
+} from "./engines/ssg_hud_meters.js";
+import {
+    computePipelineOrderMap,
+    orderCategoryItems,
+    createRowDragHandle,
+    wireCategoryRowDrag
+} from "./engines/ssg_hud_order_engine.js";
+import {
+    resolveWorkflowRootGraph,
+    readWorkflowHudState,
+    writeWorkflowHudState,
+    updateWorkflowCustomRowOrder,
+    getWorkflowHudStateFingerprint
+} from "./engines/ssg_hud_state_engine.js";
 
-// Calibrated HUD Telemetry Tokens
 export const HUD_COLOR_CYAN = "#00e5ff";
 export const HUD_COLOR_YELLOW = "#ffcc00";
 export const HUD_COLOR_ORANGE = "#ff7700";
@@ -30,75 +82,301 @@ export const HUD_COLOR_FROZEN = "#38bdf8";
 export const HUD_COLOR_PURPLE = "#b026ff";
 export const HUD_COLOR_MUTED = "#555b66";
 
-const STORAGE_KEY_SHOW_NODE_IDS = "ssg_hud_show_node_ids";
-const STORAGE_KEY_COLLAPSED_CATEGORIES = "ssg_hud_collapsed_categories";
-
 let hudContainer = null;
 let hudToggleBtn = null;
+let dispensaryDockEl = null;
 let hudContextMenu = null;
-let activeDocsModal = null;
+let activeHudApp = null;
 let isHudVisible = false;
-let searchQuery = "";
+let hasAppliedInitialHudOpen = false;
+let initialHudReopenScheduled = false;
+let hudSettingsRegistered = false;
+let dispensaryToggleBtnEl = null;
+let metersBarEl = null;
+let metersToggleBtnEl = null;
+let showIdsToggleBtnEl = null;
+let assistantToggleBtnEl = null;
 
-// Dynamic Suite Metadata Cache
-let cachedSuiteVersion = null;
-let cachedHudGuide = null;
-let isFetchingSuiteMetadata = false;
+// ==========================================================================
+// UNIFIED HUD PERSISTENCE & STATE (GLOBAL PILL + PER-WORKFLOW graph.extra.ssg_hud)
+// ==========================================================================
 
-const storedShowNodeIdsPref = localStorage.getItem(STORAGE_KEY_SHOW_NODE_IDS);
-let isShowNodeIdsEnabled = storedShowNodeIdsPref === "true";
+// Global keys (shared across all tabs & workflows)
+const STORAGE_KEY_TOGGLE_POS = "ssg_hud_toggle_pos";
+const STORAGE_KEY_ALWAYS_SHOW_HUD = "ssg_setting_always_show_hud";
+const STORAGE_KEY_HUD_SHORTCUT = "ssg_setting_hud_shortcut";
+const STORAGE_KEY_ENABLE_FEED = "ssg_setting_enable_feed";
+const SETTING_ID_ALWAYS_SHOW_HUD = "SSGSuite.AlwaysShowHud";
+const SETTING_ID_HUD_SHORTCUT = "SSGSuite.HudShortcut";
+const SETTING_ID_ENABLE_FEED = "SSG.SmartHUD.EnableFeed";
+const DEFAULT_HUD_SHORTCUT = "Alt+S";
 
-const expandedChannels = new Set();
+let lastLoadedRootGraph = null;
+let lastLoadedExtraRef = null;
+let lastLoadedHudStateRef = null;
+let lastLoadedConfigureSeq = 0;
+let cachedHudPosition = null;
+let cachedTogglePosition = null;
+let globalTogglePositionFetched = false;
+let globalTogglePositionDirty = false;
 
-// Collapsed-by-default initialization with persistent session latch
-const ALL_CATEGORIES = ["pipes", "routers", "gates", "vaults", "sockets", "tags"];
-const storedCollapsedCategories = localStorage.getItem(STORAGE_KEY_COLLAPSED_CATEGORIES);
-let collapsedCategories;
-try {
-    collapsedCategories = storedCollapsedCategories
-        ? new Set(JSON.parse(storedCollapsedCategories))
-        : new Set(ALL_CATEGORIES);
-} catch (e) {
-    collapsedCategories = new Set(ALL_CATEGORIES);
+function readGlobalStorageValue(key) {
+    try { return localStorage.getItem(key); } catch (_) { return null; }
 }
 
-function saveCollapsedCategories() {
-    try {
-        localStorage.setItem(STORAGE_KEY_COLLAPSED_CATEGORIES, JSON.stringify(Array.from(collapsedCategories)));
-    } catch (e) {
-        // LocalStorage quota or access exception guard
-    }
+function writeGlobalStorageValue(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch (_) {}
 }
 
-async function fetchSuiteMetadata() {
-    if (cachedSuiteVersion && cachedHudGuide) {
-        return { version: cachedSuiteVersion, hud_guide: cachedHudGuide };
-    }
-    if (isFetchingSuiteMetadata) return null;
-
-    isFetchingSuiteMetadata = true;
+function parseSavedPosition(raw) {
+    if (!raw || raw === "null") return null;
     try {
-        const resp = await fetch("/ssg/suite/docs");
-        if (resp.ok) {
-            const data = await resp.json();
-            if (data.version) cachedSuiteVersion = data.version;
-            if (data.hud_guide) cachedHudGuide = data.hud_guide;
-            return data;
+        const parsed = JSON.parse(raw);
+        if (
+            parsed &&
+            typeof parsed.left === "number" &&
+            Number.isFinite(parsed.left) &&
+            typeof parsed.top === "number" &&
+            Number.isFinite(parsed.top)
+        ) {
+            return { left: parsed.left, top: parsed.top };
         }
-    } catch (err) {
-        console.warn("[SSG HUD] Failed to hydrate suite metadata from backend:", err);
-    } finally {
-        isFetchingSuiteMetadata = false;
-    }
+    } catch (_) {}
     return null;
 }
+
+function syncTrackedWorkflowFingerprint(app = null) {
+    const fp = getWorkflowHudStateFingerprint(app || activeHudApp);
+    lastLoadedRootGraph = fp.rootGraph;
+    lastLoadedExtraRef = fp.extraRef;
+    lastLoadedHudStateRef = fp.hudRef;
+    lastLoadedConfigureSeq = fp.configureSeq;
+    return fp;
+}
+
+function hasWorkflowHudSourceChanged(app = null) {
+    const fp = getWorkflowHudStateFingerprint(app || activeHudApp);
+    return (
+        fp.rootGraph !== lastLoadedRootGraph ||
+        fp.extraRef !== lastLoadedExtraRef ||
+        fp.hudRef !== lastLoadedHudStateRef ||
+        fp.configureSeq !== lastLoadedConfigureSeq
+    );
+}
+
+// --- Global Preferences & Global Pill Position ---
+function readGlobalAlwaysShowHudPref() {
+    return readGlobalStorageValue(STORAGE_KEY_ALWAYS_SHOW_HUD) === "true";
+}
+
+function writeGlobalAlwaysShowHudPref(nextVal) {
+    alwaysShowHudPref = Boolean(nextVal);
+    writeGlobalStorageValue(STORAGE_KEY_ALWAYS_SHOW_HUD, String(alwaysShowHudPref));
+}
+
+function readGlobalHudShortcutPref() {
+    return readGlobalStorageValue(STORAGE_KEY_HUD_SHORTCUT) || DEFAULT_HUD_SHORTCUT;
+}
+
+function writeGlobalHudShortcutPref(nextVal) {
+    hudShortcutPref = normalizeHudShortcut(nextVal);
+    writeGlobalStorageValue(STORAGE_KEY_HUD_SHORTCUT, hudShortcutPref);
+}
+
+function readGlobalEnableFeedPref() {
+    return readGlobalStorageValue(STORAGE_KEY_ENABLE_FEED) === "true";
+}
+
+function writeGlobalEnableFeedPref(nextVal) {
+    enableFeedPref = Boolean(nextVal);
+    writeGlobalStorageValue(STORAGE_KEY_ENABLE_FEED, String(enableFeedPref));
+}
+
+function readGlobalTogglePosition() {
+    return parseSavedPosition(readGlobalStorageValue(STORAGE_KEY_TOGGLE_POS));
+}
+
+function persistGlobalTogglePosition(pos) {
+    try {
+        fetch("/ssg/hud/state", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(pos)
+        }).catch(() => {});
+    } catch (_) {}
+}
+
+function writeGlobalTogglePosition(pos) {
+    globalTogglePositionDirty = true;
+    if (pos && typeof pos.left === "number" && Number.isFinite(pos.left) && typeof pos.top === "number" && Number.isFinite(pos.top)) {
+        cachedTogglePosition = { left: pos.left, top: pos.top };
+        writeGlobalStorageValue(STORAGE_KEY_TOGGLE_POS, JSON.stringify(cachedTogglePosition));
+        persistGlobalTogglePosition({ toggle_left: cachedTogglePosition.left, toggle_top: cachedTogglePosition.top });
+    } else {
+        cachedTogglePosition = null;
+        writeGlobalStorageValue(STORAGE_KEY_TOGGLE_POS, "null");
+        persistGlobalTogglePosition({ toggle_left: null, toggle_top: null });
+    }
+}
+
+async function fetchGlobalTogglePositionOnce() {
+    if (globalTogglePositionFetched) return;
+    globalTogglePositionFetched = true;
+    try {
+        const resp = await fetch("/ssg/hud/state");
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (globalTogglePositionDirty) return;
+        if (
+            data &&
+            typeof data.toggle_left === "number" &&
+            Number.isFinite(data.toggle_left) &&
+            typeof data.toggle_top === "number" &&
+            Number.isFinite(data.toggle_top)
+        ) {
+            cachedTogglePosition = { left: data.toggle_left, top: data.toggle_top };
+            writeGlobalStorageValue(STORAGE_KEY_TOGGLE_POS, JSON.stringify(cachedTogglePosition));
+            if (hudToggleBtn) {
+                applySavedToggleBadgePosition(hudToggleBtn);
+            }
+        }
+    } catch (_) {}
+}
+
+// --- Per-Workflow Scoped HUD State (graph.extra.ssg_hud) ---
+let isShowNodeIdsEnabled = false;
+let isMetersVisible = true;
+let isDispensaryVisible = true;
+let collapsedCategories = new Set();
+let customRowOrder = {};
+let alwaysShowHudPref = readGlobalAlwaysShowHudPref();
+let hudShortcutPref = readGlobalHudShortcutPref();
+let enableFeedPref = readGlobalEnableFeedPref();
+cachedHudPosition = null;
+cachedTogglePosition = readGlobalTogglePosition();
+
+function syncScopedHudToggleDom() {
+    if (dispensaryToggleBtnEl) {
+        dispensaryToggleBtnEl.classList.toggle("active", isDispensaryVisible);
+        dispensaryToggleBtnEl.setAttribute("aria-pressed", String(isDispensaryVisible));
+    }
+    if (dispensaryDockEl) {
+        dispensaryDockEl.classList.toggle("hidden", !isDispensaryVisible);
+    }
+    if (metersToggleBtnEl) {
+        metersToggleBtnEl.classList.toggle("active", isMetersVisible);
+        metersToggleBtnEl.setAttribute("aria-pressed", String(isMetersVisible));
+    }
+    if (metersBarEl) {
+        metersBarEl.classList.toggle("hidden", !isMetersVisible);
+    }
+    if (showIdsToggleBtnEl) {
+        showIdsToggleBtnEl.classList.toggle("active", isShowNodeIdsEnabled);
+        showIdsToggleBtnEl.setAttribute("aria-pressed", String(isShowNodeIdsEnabled));
+    }
+}
+
+function readStoredHudOpen(app = null) {
+    return readWorkflowHudState(app || activeHudApp).isOpen === true;
+}
+
+function writeStoredHudOpen(isOpen, app = null) {
+    const targetApp = app || activeHudApp;
+    writeWorkflowHudState(targetApp, { isOpen: Boolean(isOpen) });
+    syncTrackedWorkflowFingerprint(targetApp);
+}
+
+function saveCollapsedCategories(app = null) {
+    const targetApp = app || activeHudApp;
+    const next = writeWorkflowHudState(targetApp, {
+        collapsedCategories: Array.from(collapsedCategories)
+    });
+    collapsedCategories = new Set(next.collapsedCategories);
+    syncTrackedWorkflowFingerprint(targetApp);
+}
+
+function saveCustomRowOrder(catKey, orderedIds, app = null) {
+    if (!catKey) return;
+    const targetApp = app || activeHudApp;
+    const next = updateWorkflowCustomRowOrder(targetApp, catKey, orderedIds);
+    customRowOrder = next.customRowOrder;
+    syncTrackedWorkflowFingerprint(targetApp);
+}
+
+function saveShowNodeIds(enabled, app = null) {
+    const targetApp = app || activeHudApp;
+    const next = writeWorkflowHudState(targetApp, { showNodeIds: Boolean(enabled) });
+    isShowNodeIdsEnabled = next.showNodeIds;
+    syncTrackedWorkflowFingerprint(targetApp);
+}
+
+function saveMetersVisible(visible, app = null) {
+    const targetApp = app || activeHudApp;
+    const next = writeWorkflowHudState(targetApp, { showMeters: Boolean(visible) });
+    isMetersVisible = next.showMeters;
+    syncTrackedWorkflowFingerprint(targetApp);
+}
+
+function saveDispensaryVisible(visible, app = null) {
+    const targetApp = app || activeHudApp;
+    const next = writeWorkflowHudState(targetApp, { showDispensary: Boolean(visible) });
+    isDispensaryVisible = next.showDispensary;
+    syncTrackedWorkflowFingerprint(targetApp);
+}
+
+function saveHudPosition(pos, app = null) {
+    const targetApp = app || activeHudApp;
+    const next = writeWorkflowHudState(targetApp, {
+        position: pos ? { left: pos.left, top: pos.top } : null
+    });
+    cachedHudPosition = next.position;
+    syncTrackedWorkflowFingerprint(targetApp);
+}
+
+function resetHudPosition(app = null) {
+    const targetApp = app || activeHudApp;
+    const next = writeWorkflowHudState(targetApp, { position: null });
+    cachedHudPosition = next.position;
+    syncTrackedWorkflowFingerprint(targetApp);
+}
+
+function loadScopedHudStateForWorkflow(app = null) {
+    const targetApp = app || activeHudApp;
+    const state = readWorkflowHudState(targetApp);
+    isShowNodeIdsEnabled = state.showNodeIds;
+    isMetersVisible = state.showMeters;
+    isDispensaryVisible = state.showDispensary;
+    collapsedCategories = new Set(state.collapsedCategories);
+    customRowOrder = state.customRowOrder;
+    cachedHudPosition = state.position;
+    cachedTogglePosition = readGlobalTogglePosition();
+    syncTrackedWorkflowFingerprint(targetApp);
+    syncScopedHudToggleDom();
+    return state;
+}
+
+// ==========================================================================
+// END UNIFIED HUD PERSISTENCE & STATE
+// ==========================================================================
+
+const masterResetState = createMasterResetState();
+const metersState = createMetersState();
+const getMasterResetCtx = () => ({ hudContainer, state: masterResetState });
+const getMetersPollCtx = () => ({
+    state: metersState,
+    canPoll: () => shouldPollMetrics({ isHudVisible, isMetersVisible, hudContainer })
+});
+
+const expandedChannels = new Set();
+const ALL_CATEGORIES = ["pipes", "routers", "gates", "vaults", "sockets", "tags"];
 
 function updateHUDTitleDisplay() {
     if (!hudContainer) return;
     const titleEl = hudContainer.querySelector(".ssg-hud-title");
     if (!titleEl) return;
 
-    const versionToken = cachedSuiteVersion ? ` v${cachedSuiteVersion}` : "";
+    const v = getCachedSuiteVersion();
+    const versionToken = v ? ` v${v}` : "";
     titleEl.textContent = `SSG COMMAND DECK${versionToken}`;
 }
 
@@ -106,15 +384,138 @@ function isRouterBankB(val) {
     return val === true || val === "Bank B" || val === "B" || val === 1 || val === "1";
 }
 
+function findSubgraphContainerNode(targetGraph, searchGraph, visited) {
+    if (!targetGraph || !searchGraph || visited.has(searchGraph)) return null;
+    visited.add(searchGraph);
+    const nodes = searchGraph._nodes || [];
+    for (const candidate of nodes) {
+        if (!candidate) continue;
+        const inner = candidate.subgraph || candidate.inner_graph;
+        if (!inner) continue;
+        if (inner === targetGraph) {
+            return { containerNode: candidate, parentGraph: searchGraph };
+        }
+        const nested = findSubgraphContainerNode(targetGraph, inner, visited);
+        if (nested) return nested;
+    }
+    return null;
+}
+
 function getNodeDisplayId(node) {
     if (!node || node.id === null || node.id === undefined) return null;
-    return String(node.id);
+    const parts = [];
+    const rootGraph = (typeof app !== "undefined" && app?.graph) ? app.graph : null;
+    const visited = new Set();
+    let currentGraph = node.graph || null;
+
+    while (currentGraph && currentGraph !== rootGraph && !visited.has(currentGraph)) {
+        visited.add(currentGraph);
+        let containerNode = currentGraph._subgraph_node || null;
+        let parentGraph = containerNode?.graph || currentGraph.rootGraph || null;
+
+        if (!containerNode && rootGraph) {
+            const match = findSubgraphContainerNode(currentGraph, rootGraph, new Set());
+            if (match) {
+                containerNode = match.containerNode;
+                parentGraph = match.parentGraph;
+            }
+        }
+
+        if (!containerNode) break;
+        if (containerNode.id !== null && containerNode.id !== undefined) {
+            parts.unshift(String(containerNode.id));
+        }
+        if (parentGraph && parentGraph !== currentGraph) {
+            currentGraph = parentGraph;
+        } else {
+            break;
+        }
+    }
+
+    parts.push(String(node.id));
+    return parts.join(":");
 }
 
 function formatNodeLabel(baseName, node) {
     if (!isShowNodeIdsEnabled || !node) return baseName;
     const nodeId = getNodeDisplayId(node);
-    return nodeId ? `${baseName} [#${nodeId}]` : baseName;
+    return nodeId ? `${baseName} #${nodeId}` : baseName;
+}
+
+function isStatusPillText(rawText) {
+    const upper = String(rawText || "").trim().toUpperCase();
+    return upper === "ACTIVE" || upper === "BYPASS" || upper === "BYPASSED";
+}
+
+function isTruthyBypassFlag(val) {
+    if (val === true || val === 1) return true;
+    if (typeof val === "string") return val.trim().toLowerCase() === "true";
+    return false;
+}
+
+function inspectSocketBypassAndBadges(socketNode, attachedModNode) {
+    const isHardBypassed = Boolean(
+        socketNode?.mode === 4 ||
+        socketNode?.properties?.bypass ||
+        attachedModNode?.mode === 4 ||
+        (typeof window !== "undefined" && typeof window.SSG_isNodeHardBypassed === "function" && (
+            (socketNode && window.SSG_isNodeHardBypassed(socketNode)) ||
+            (attachedModNode && window.SSG_isNodeHardBypassed(attachedModNode))
+        ))
+    );
+
+    const rawModeData = attachedModNode?.getHUDModeBadge?.() || socketNode?.getHUDModeBadge?.();
+    const rawList = Array.isArray(rawModeData) ? rawModeData : (rawModeData ? [rawModeData] : []);
+
+    const visibleBadges = [];
+    let softStatusBadge = null;
+    let badgeReportsBypass = false;
+
+    for (const badge of rawList) {
+        if (!badge || !badge.text) continue;
+        if (isStatusPillText(badge.text)) {
+            if (!softStatusBadge) softStatusBadge = badge;
+            const upper = String(badge.text).trim().toUpperCase();
+            if (upper === "BYPASS" || upper === "BYPASSED") {
+                badgeReportsBypass = true;
+            }
+            continue;
+        }
+        visibleBadges.push(badge);
+    }
+
+    let isSoftBypassed = false;
+    if (!isHardBypassed && attachedModNode) {
+        const bypassWidget = attachedModNode.widgets?.find(w => w?.name === "bypass");
+        if (
+            isTruthyBypassFlag(bypassWidget?.value) ||
+            Boolean(attachedModNode.properties?.bypassed) ||
+            badgeReportsBypass ||
+            (typeof attachedModNode.isBypassed === "function" && Boolean(attachedModNode.isBypassed()))
+        ) {
+            isSoftBypassed = true;
+        }
+    }
+
+    const bypassMode = isHardBypassed ? "hard" : (isSoftBypassed ? "soft" : null);
+    const softBypassToggle = softStatusBadge
+        ? (softStatusBadge.onToggle || softStatusBadge.onClick || null)
+        : null;
+
+    return {
+        isHardBypassed,
+        isSoftBypassed,
+        bypassMode,
+        visibleBadges,
+        softBypassToggle
+    };
+}
+
+function resolveStandardNodeBypassMode(node) {
+    if (!node) return null;
+    if (node.mode === 4) return "soft";
+    if (Boolean(node.properties?.bypass)) return "hard";
+    return null;
 }
 
 function isNodeInstanceOfModule(node, moduleId) {
@@ -122,31 +523,21 @@ function isNodeInstanceOfModule(node, moduleId) {
     const schema = window.SSG_ModuleRegistry ? window.SSG_ModuleRegistry[moduleId] : null;
 
     if (schema) {
-        if (schema.node_type && (node.type === schema.node_type || node.comfyClass === schema.node_type)) {
-            return true;
-        }
-        if (schema.class_type && (node.type === schema.class_type || node.comfyClass === schema.class_type)) {
-            return true;
-        }
+        if (schema.node_type && (node.type === schema.node_type || node.comfyClass === schema.node_type)) return true;
+        if (schema.class_type && (node.type === schema.class_type || node.comfyClass === schema.class_type)) return true;
     }
 
-    if (node.properties?.module_id === moduleId) {
-        return true;
-    }
+    if (node.properties?.module_id === moduleId) return true;
 
     const cleanId = moduleId.replace(/^ssg_module_/, "");
     const pascal = "SSG" + cleanId.split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join("");
-    if (node.type === pascal || node.comfyClass === pascal) {
-        return true;
-    }
+    if (node.type === pascal || node.comfyClass === pascal) return true;
 
     if (schema?.display_name) {
         const cleanDisplay = schema.display_name.toLowerCase().replace(/\s+/g, "");
         const nodeTypeLower = (node.type || "").toLowerCase();
         const comfyLower = (node.comfyClass || "").toLowerCase();
-        if (nodeTypeLower.includes(cleanDisplay) || comfyLower.includes(cleanDisplay)) {
-            return true;
-        }
+        if (nodeTypeLower.includes(cleanDisplay) || comfyLower.includes(cleanDisplay)) return true;
     }
 
     return false;
@@ -166,9 +557,7 @@ function findAttachedModuleNode(socketChanId, modId, allGraphNodes) {
         if (!node) continue;
         const targetSock = node.properties?.target_socket || node.widgets?.find(w => w.name === "target_socket")?.value;
         if (targetSock === socketChanId) {
-            if (!modId || isNodeInstanceOfModule(node, modId)) {
-                return node;
-            }
+            if (!modId || isNodeInstanceOfModule(node, modId)) return node;
         }
     }
     return null;
@@ -179,26 +568,21 @@ function checkSocketHasModule(socketChanId, modId, allGraphNodes) {
     for (const node of allGraphNodes) {
         if (!node) continue;
         const targetSock = node.properties?.target_socket || node.widgets?.find(w => w.name === "target_socket")?.value;
-        if (targetSock === socketChanId) {
-            return true;
-        }
+        if (targetSock === socketChanId) return true;
     }
     return false;
 }
 
 function getTagDiagnosticTier(node, app) {
     if (!node) return "tier-nominal";
-
     const inLink = node.inputs?.[0]?.link;
-    if (inLink === null || inLink === undefined) {
-        return "tier-yellow";
-    }
+    if (inLink === null || inLink === undefined) return "tier-yellow";
 
     const typeWidget = node.widgets?.find(w => w.name === "type_override");
     const explicitType = typeWidget?.value;
 
     if (explicitType && explicitType !== "AUTO" && explicitType !== "*") {
-        const link = app?.graph?.links ? (Array.isArray(app.graph.links) ? app.graph.links.find(l => l && String(l.id) === String(inLink)) : app.graph.links[inLink]) : null;
+        const link = getGraphLink(node?.graph, inLink, app?.graph);
         if (link) {
             const upstream = findTrueUpstreamAnchor(app, node, link.origin_id, link.origin_slot);
             if (upstream && upstream.type && upstream.type !== "*" && upstream.type !== explicitType) {
@@ -206,8 +590,13 @@ function getTagDiagnosticTier(node, app) {
             }
         }
     }
-
     return "tier-nominal";
+}
+
+function findSchemaToggleWidget(node) {
+    return node?.widgets?.find(
+        w => w.name === "ssg_schema_toggle" || w.label === "[ Lock Schema ]" || w.label === "[ Edit Schema ]"
+    ) || null;
 }
 
 function getNodeDiagnosticTier(node, chanRecord = null) {
@@ -245,849 +634,221 @@ function getNodeDiagnosticTier(node, chanRecord = null) {
         }
     }
 
-    if (chanRecord && chanRecord.is_editing) {
-        return "tier-yellow";
-    }
-
+    if (chanRecord && chanRecord.is_editing) return "tier-yellow";
     return "tier-nominal";
 }
 
-function createHUDStyles() {
-    if (document.getElementById("ssg-smart-hud-styles")) return;
-
-    const style = document.createElement("style");
-    style.id = "ssg-smart-hud-styles";
-    style.textContent = `
-        .ssg-hud-container {
-            position: fixed;
-            top: 60px;
-            right: 20px;
-            width: ${SSG_DEFAULT_WIDTH + 60}px;
-            max-height: 80vh;
-            background: rgba(15, 18, 22, 0.95);
-            border: 1px solid rgba(0, 229, 255, 0.35);
-            border-radius: 6px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
-            z-index: 1000;
-            display: flex;
-            flex-direction: column;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
-            font-size: 11px;
-            color: #d1d5db;
-            user-select: none;
-            overflow: hidden;
-            box-sizing: border-box;
-        }
-
-        .ssg-hud-header {
-            background: rgba(10, 12, 16, 0.98);
-            padding: 8px 10px;
-            border-bottom: 1px solid rgba(0, 229, 255, 0.2);
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            cursor: move;
-        }
-
-        .ssg-hud-title {
-            color: ${HUD_COLOR_CYAN};
-            font-weight: bold;
-            letter-spacing: 0.5px;
-            font-family: 'Courier New', monospace;
-        }
-
-        .ssg-hud-header-actions {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .ssg-hud-icon-btn, .ssg-hud-help-btn, .ssg-hud-close-btn {
-            background: transparent;
-            border: none;
-            color: #64748b;
-            cursor: pointer;
-            font-size: 13px;
-            font-family: 'Courier New', monospace;
-            font-weight: bold;
-            padding: 0 4px;
-            line-height: 1;
-            transition: all 0.15s ease;
-        }
-
-        .ssg-hud-icon-btn:hover {
-            color: #ffffff;
-        }
-
-        .ssg-hud-icon-btn.active {
-            color: ${HUD_COLOR_CYAN};
-            text-shadow: 0 0 6px ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-hud-help-btn:hover {
-            color: ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-hud-close-btn:hover {
-            color: #ffffff;
-        }
-
-        .ssg-hud-search-container {
-            padding: 6px 8px;
-            background: rgba(12, 15, 19, 0.9);
-            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-        }
-
-        .ssg-hud-search-input {
-            width: 100%;
-            background: rgba(22, 27, 34, 0.8);
-            border: 1px solid rgba(0, 229, 255, 0.25);
-            border-radius: 4px;
-            color: #e5e7eb;
-            font-family: 'Courier New', monospace;
-            font-size: 10px;
-            padding: 4px 6px;
-            outline: none;
-            box-sizing: border-box;
-        }
-
-        .ssg-hud-search-input:focus {
-            border-color: ${HUD_COLOR_CYAN};
-            box-shadow: 0 0 4px rgba(0, 229, 255, 0.4);
-        }
-
-        .ssg-hud-body {
-            overflow-y: auto;
-            overflow-x: hidden;
-            padding: 8px;
-            flex: 1;
-            box-sizing: border-box;
-        }
-
-        .ssg-hud-body::-webkit-scrollbar {
-            width: 4px;
-        }
-
-        .ssg-hud-body::-webkit-scrollbar-thumb {
-            background: rgba(0, 229, 255, 0.25);
-            border-radius: 2px;
-        }
-
-        .ssg-hud-category {
-            margin-bottom: 8px;
-        }
-
-        .ssg-hud-cat-title {
-            font-size: 10px;
-            font-weight: bold;
-            color: #9ca3af;
-            text-transform: uppercase;
-            letter-spacing: 0.8px;
-            padding: 3px 4px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            margin-bottom: 4px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            cursor: pointer;
-            transition: color 0.15s ease;
-        }
-
-        .ssg-hud-cat-title:hover {
-            color: #ffffff;
-        }
-
-        .ssg-hud-cat-arrow {
-            font-size: 8px;
-            color: #64748b;
-            transition: transform 0.2s ease;
-        }
-
-        .ssg-hud-cat-arrow.open {
-            transform: rotate(90deg);
-            color: ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-hud-cat-content {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-        }
-
-        .ssg-hud-channel-row {
-            background: rgba(22, 27, 34, 0.7);
-            border: 1px solid rgba(255, 255, 255, 0.05);
-            border-left: 3px solid rgba(0, 229, 255, 0.3);
-            border-radius: 4px;
-            overflow: hidden;
-            transition: all 0.15s ease;
-        }
-
-        .ssg-hud-channel-row.tier-nominal {
-            border-left-color: ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-hud-channel-row.tier-yellow {
-            border-left-color: ${HUD_COLOR_YELLOW};
-        }
-
-        .ssg-hud-channel-row.tier-orange {
-            border-left-color: ${HUD_COLOR_ORANGE};
-        }
-
-        .ssg-hud-channel-row.tier-red {
-            border-left-color: ${HUD_COLOR_RED};
-        }
-
-        .ssg-hud-channel-row.highlighted {
-            box-shadow: inset 0 0 6px rgba(0, 229, 255, 0.4), 0 0 4px rgba(0, 229, 255, 0.3);
-            border-color: rgba(0, 229, 255, 0.6);
-        }
-
-        .ssg-hud-channel-header {
-            padding: 5px 8px;
-            cursor: pointer;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            font-family: 'Courier New', monospace;
-            font-weight: bold;
-            color: ${HUD_COLOR_CYAN};
-            transition: background 0.15s ease;
-            gap: 4px;
-        }
-
-        .ssg-hud-channel-header:hover {
-            background: rgba(0, 229, 255, 0.1);
-        }
-
-        .ssg-hud-header-left {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            flex: 1;
-        }
-
-        .ssg-hud-row-title {
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-
-        .ssg-hud-header-right {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            flex-shrink: 0;
-        }
-
-        .ssg-hud-badge-cluster {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-        }
-
-        .ssg-hud-status-badge {
-            font-size: 8px;
-            padding: 1px 4px;
-            border-radius: 3px;
-            font-weight: bold;
-            cursor: pointer;
-            user-select: none;
-            letter-spacing: 0.3px;
-        }
-
-        .ssg-hud-badge-active {
-            background: rgba(0, 229, 255, 0.15);
-            color: ${HUD_COLOR_CYAN};
-            border: 1px solid rgba(0, 229, 255, 0.4);
-        }
-
-        .ssg-hud-badge-bank-b {
-            background: rgba(56, 189, 248, 0.15);
-            color: ${HUD_COLOR_FROZEN};
-            border: 1px solid rgba(56, 189, 248, 0.4);
-        }
-
-        .ssg-hud-badge-bypass {
-            background: rgba(85, 91, 102, 0.2);
-            color: #9ca3af;
-            border: 1px solid ${HUD_COLOR_MUTED};
-        }
-
-        .ssg-hud-badge-playback {
-            background: rgba(0, 255, 136, 0.15);
-            color: ${HUD_COLOR_PLAYBACK};
-            border: 1px solid rgba(0, 255, 136, 0.4);
-        }
-
-        .ssg-hud-badge-buffer {
-            background: rgba(176, 38, 255, 0.15);
-            color: ${HUD_COLOR_PURPLE};
-            border: 1px solid rgba(176, 38, 255, 0.4);
-        }
-
-        .ssg-hud-badge-frozen {
-            background: rgba(56, 189, 248, 0.15);
-            color: ${HUD_COLOR_FROZEN};
-            border: 1px solid rgba(56, 189, 248, 0.4);
-        }
-
-        .ssg-hud-spawn-btn {
-            font-size: 8px;
-            padding: 1px 4px;
-            border-radius: 3px;
-            font-weight: bold;
-            cursor: pointer;
-            user-select: none;
-            letter-spacing: 0.3px;
-            background: rgba(0, 229, 255, 0.1);
-            color: ${HUD_COLOR_CYAN};
-            border: 1px solid rgba(0, 229, 255, 0.3);
-            transition: all 0.15s ease;
-        }
-
-        .ssg-hud-spawn-btn:hover {
-            background: rgba(0, 229, 255, 0.25);
-            border-color: ${HUD_COLOR_CYAN};
-            box-shadow: 0 0 4px rgba(0, 229, 255, 0.4);
-        }
-
-        .ssg-hud-spawn-btn.disabled {
-            opacity: 0.35;
-            cursor: not-allowed;
-            border-color: #4b5563;
-            color: #6b7280;
-            background: transparent;
-            box-shadow: none;
-        }
-
-        /* Dedicated 5-Lane Highway Transceiver & Extensible Mode Badges */
-        .ssg-hud-bus-btn {
-            font-size: 8.5px;
-            padding: 1px 5px;
-            border-radius: 3px;
-            font-weight: bold;
-            font-family: 'Courier New', monospace;
-            cursor: pointer;
-            user-select: none;
-            letter-spacing: 0.4px;
-            line-height: normal;
-            transition: all 0.15s ease;
-        }
-
-        .ssg-hud-bus-btn.bus-active {
-            background: rgba(0, 229, 255, 0.15);
-            color: ${HUD_COLOR_CYAN};
-            border: 1px solid rgba(0, 229, 255, 0.45);
-        }
-
-        .ssg-hud-bus-btn.bus-active:hover {
-            background: rgba(0, 229, 255, 0.28);
-            border-color: ${HUD_COLOR_CYAN};
-            box-shadow: 0 0 5px rgba(0, 229, 255, 0.45);
-        }
-
-        .ssg-hud-bus-btn.bus-shadow {
-            background: rgba(56, 189, 248, 0.15);
-            color: ${HUD_COLOR_FROZEN};
-            border: 1px solid rgba(56, 189, 248, 0.45);
-        }
-
-        .ssg-hud-bus-btn.bus-shadow:hover {
-            background: rgba(56, 189, 248, 0.28);
-            border-color: ${HUD_COLOR_FROZEN};
-            box-shadow: 0 0 5px rgba(56, 189, 248, 0.45);
-        }
-
-        .ssg-hud-bus-btn.bus-collision {
-            background: rgba(255, 119, 0, 0.2);
-            color: ${HUD_COLOR_ORANGE};
-            border: 1px solid ${HUD_COLOR_ORANGE};
-            box-shadow: 0 0 4px rgba(255, 119, 0, 0.4);
-        }
-
-        .ssg-hud-bus-btn.bus-collision:hover {
-            background: rgba(255, 119, 0, 0.35);
-            box-shadow: 0 0 6px rgba(255, 119, 0, 0.6);
-        }
-
-        .ssg-hud-channel-arrow {
-            font-size: 8px;
-            color: #6b7280;
-            padding: 2px 4px;
-            cursor: pointer;
-            transition: transform 0.2s ease, color 0.15s ease;
-        }
-
-        .ssg-hud-channel-arrow:hover {
-            color: #ffffff;
-        }
-
-        .ssg-hud-channel-arrow.open {
-            transform: rotate(90deg);
-            color: ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-hud-track-list {
-            padding: 4px 8px 6px 12px;
-            background: rgba(10, 12, 15, 0.5);
-            border-top: 1px solid rgba(255, 255, 255, 0.03);
-            display: flex;
-            flex-direction: column;
-            gap: 3px;
-        }
-
-        .ssg-hud-track-item {
-            color: #e5e7eb;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            padding: 1px 0;
-        }
-
-        .ssg-hud-track-item.status-warning {
-            color: ${HUD_COLOR_YELLOW};
-            font-style: italic;
-        }
-
-        .ssg-hud-track-item.status-fault {
-            color: ${HUD_COLOR_ORANGE};
-            font-style: italic;
-        }
-
-        .ssg-hud-dock-wrapper {
-            background: rgba(10, 12, 16, 0.98);
-            border-top: 1px solid rgba(0, 229, 255, 0.2);
-            display: flex;
-            flex-direction: column;
-        }
-
-        .ssg-hud-dock-header {
-            font-size: 9px;
-            font-weight: bold;
-            color: #9ca3af;
-            text-transform: uppercase;
-            letter-spacing: 0.6px;
-            padding: 4px 8px 2px 8px;
-            font-family: 'Courier New', monospace;
-            text-align: center;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-        }
-
-        .ssg-hud-palette {
-            padding: 5px 8px 6px 8px;
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 4px;
-            box-sizing: border-box;
-        }
-
-        .ssg-hud-palette-chip {
-            background: rgba(22, 27, 34, 0.85);
-            border: 1px solid rgba(0, 229, 255, 0.25);
-            border-radius: 3px;
-            color: #d1d5db;
-            font-family: 'Courier New', monospace;
-            font-size: 9px;
-            font-weight: bold;
-            padding: 4px 2px;
-            text-align: center;
-            cursor: pointer;
-            user-select: none;
-            transition: all 0.15s ease;
-        }
-
-        .ssg-hud-palette-chip:hover {
-            background: rgba(0, 229, 255, 0.2);
-            border-color: ${HUD_COLOR_CYAN};
-            color: ${HUD_COLOR_CYAN};
-            box-shadow: 0 0 5px rgba(0, 229, 255, 0.3);
-        }
-
-        .ssg-hud-palette-chip:active {
-            transform: scale(0.96);
-        }
-
-        .ssg-hud-toggle-btn {
-            position: fixed;
-            top: 25px;
-            right: 40px;
-            background: rgba(15, 18, 22, 0.9);
-            border: 1px solid rgba(0, 229, 255, 0.35);
-            color: ${HUD_COLOR_CYAN};
-            padding: 4px 8px;
-            border-radius: 4px;
-            font-family: 'Courier New', monospace;
-            font-size: 11px;
-            font-weight: bold;
-            cursor: pointer;
-            z-index: 999;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-            transition: all 0.2s ease;
-        }
-
-        .ssg-hud-toggle-btn:hover {
-            background: rgba(0, 229, 255, 0.2);
-            border-color: ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-hud-context-menu {
-            position: fixed;
-            background: rgba(15, 18, 22, 0.98);
-            border: 1px solid rgba(0, 229, 255, 0.35);
-            border-radius: 5px;
-            box-shadow: 0 8px 24px rgba(0,0,0,0.8);
-            padding: 4px 0;
-            z-index: 2000;
-            font-family: 'Courier New', monospace;
-            font-size: 11px;
-            color: #d1d5db;
-            min-width: 180px;
-        }
-
-        .ssg-hud-context-item {
-            padding: 6px 12px;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            transition: background 0.15s ease;
-            position: relative;
-        }
-
-        .ssg-hud-context-item:hover {
-            background: rgba(0, 229, 255, 0.15);
-            color: ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-hud-context-separator {
-            height: 1px;
-            background: rgba(255, 255, 255, 0.08);
-            margin: 4px 0;
-        }
-
-        .ssg-hud-submenu {
-            position: absolute;
-            left: 100%;
-            top: 0;
-            background: rgba(15, 18, 22, 0.98);
-            border: 1px solid rgba(0, 229, 255, 0.35);
-            border-radius: 5px;
-            box-shadow: 0 8px 24px rgba(0,0,0,0.8);
-            padding: 4px 0;
-            display: none;
-            min-width: 140px;
-            z-index: 2001;
-        }
-
-        .ssg-hud-context-item:hover > .ssg-hud-submenu {
-            display: block;
-        }
-
-        .ssg-docs-backdrop {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
-            background: rgba(0, 0, 0, 0.75);
-            backdrop-filter: blur(5px);
-            z-index: 100060;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            user-select: text;
-        }
-
-        .ssg-docs-window {
-            width: min(1400px, 92vw);
-            max-width: 94vw;
-            height: min(850px, 88vh);
-            max-height: 88vh;
-            background: #0d1117;
-            border: 1px solid #1e293b;
-            border-radius: 6px;
-            box-shadow: 0 16px 48px rgba(0,0,0,0.85), 0 0 0 1px rgba(0, 229, 255, 0.25);
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
-        }
-
-        .ssg-docs-header {
-            height: 44px;
-            background: #161b22;
-            border-bottom: 1px solid #1e293b;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 0 16px;
-            flex-shrink: 0;
-            user-select: none;
-        }
-
-        .ssg-docs-title {
-            font-size: 13px;
-            font-weight: 700;
-            color: #ffffff;
-            letter-spacing: 0.05em;
-            text-transform: uppercase;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .ssg-docs-close-btn {
-            background: transparent;
-            border: none;
-            color: #94a3b8;
-            cursor: pointer;
-            font-size: 18px;
-            line-height: 1;
-            padding: 4px;
-            transition: color 0.15s ease;
-        }
-
-        .ssg-docs-close-btn:hover {
-            color: #ffffff;
-        }
-
-        .ssg-docs-body {
-            display: flex;
-            flex: 1;
-            overflow: hidden;
-        }
-
-        .ssg-docs-sidebar {
-            width: 175px;
-            background: #12161f;
-            border-right: 1px solid #1e293b;
-            overflow-y: auto;
-            padding: 10px 8px;
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            flex-shrink: 0;
-            box-sizing: border-box;
-        }
-
-        .ssg-docs-sec-header {
-            font-size: 10px;
-            font-weight: bold;
-            color: #64748b;
-            text-transform: uppercase;
-            letter-spacing: 0.8px;
-            padding: 6px 8px 2px 8px;
-        }
-
-        .ssg-docs-tab-btn {
-            background: transparent;
-            border: 1px solid transparent;
-            color: #94a3b8;
-            font-size: 11px;
-            font-family: monospace;
-            padding: 6px 10px;
-            border-radius: 4px;
-            cursor: pointer;
-            text-align: left;
-            transition: all 0.15s ease;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .ssg-docs-tab-btn:hover {
-            background: #161b22;
-            color: #ffffff;
-        }
-
-        .ssg-docs-tab-btn.active {
-            background: rgba(0, 229, 255, 0.12);
-            color: ${HUD_COLOR_CYAN};
-            border-color: rgba(0, 229, 255, 0.35);
-            font-weight: bold;
-        }
-
-        .ssg-docs-content {
-            flex: 1;
-            overflow-y: auto;
-            padding: 16px 20px;
-            color: #d1d5db;
-            font-size: 12px;
-            line-height: 1.6;
-        }
-
-        .ssg-docs-card {
-            background: #161b22;
-            border: 1px solid #242c37;
-            border-radius: 5px;
-            padding: 16px;
-            margin-bottom: 16px;
-        }
-
-        .ssg-docs-sub-bar {
-            display: flex;
-            gap: 8px;
-            margin-bottom: 14px;
-            border-bottom: 1px solid #242c37;
-            padding-bottom: 8px;
-        }
-
-        .ssg-docs-sub-btn {
-            background: transparent;
-            border: 1px solid #242c37;
-            color: #94a3b8;
-            font-size: 10px;
-            font-family: monospace;
-            padding: 4px 8px;
-            border-radius: 3px;
-            cursor: pointer;
-            transition: all 0.15s ease;
-        }
-
-        .ssg-docs-sub-btn:hover {
-            color: #ffffff;
-            border-color: #475569;
-        }
-
-        .ssg-docs-sub-btn.active {
-            background: rgba(0, 229, 255, 0.15);
-            color: ${HUD_COLOR_CYAN};
-            border-color: ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-docs-h1 { font-size: 16px; font-weight: bold; color: #ffffff; margin-bottom: 12px; border-bottom: 1px solid #242c37; padding-bottom: 6px; }
-        .ssg-docs-h2 { font-size: 14px; font-weight: bold; color: ${HUD_COLOR_CYAN}; margin: 16px 0 8px 0; }
-        .ssg-docs-h3 { font-size: 12px; font-weight: bold; color: #38bdf8; margin: 12px 0 6px 0; }
-        .ssg-docs-h4 { font-size: 11px; font-weight: bold; color: #94a3b8; margin: 8px 0 4px 0; }
-
-        .ssg-docs-code {
-            background: #0d1117;
-            border: 1px solid #242c37;
-            padding: 1px 5px;
-            border-radius: 3px;
-            font-family: monospace;
-            font-size: 11px;
-            color: ${HUD_COLOR_CYAN};
-        }
-
-        .ssg-docs-pre {
-            background: #0d1117;
-            border: 1px solid #242c37;
-            padding: 10px;
-            border-radius: 4px;
-            font-family: monospace;
-            font-size: 11px;
-            color: #e2e8f0;
-            overflow-x: auto;
-        }
-
-        .ssg-docs-quote {
-            border-left: 3px solid ${HUD_COLOR_CYAN};
-            margin: 8px 0;
-            padding-left: 10px;
-            color: #94a3b8;
-            font-style: italic;
-        }
-
-        .ssg-docs-table-wrap { overflow-x: auto; margin: 10px 0; }
-        .ssg-docs-table { width: 100%; border-collapse: collapse; font-size: 11px; }
-        .ssg-docs-table th { background: #12161f; color: ${HUD_COLOR_CYAN}; border: 1px solid #242c37; padding: 6px 8px; text-align: left; }
-        .ssg-docs-table td { border: 1px solid #242c37; padding: 6px 8px; }
-
-        .ssg-docs-list { margin: 8px 0 8px 18px; padding: 0; }
-        .ssg-docs-list li { margin-bottom: 4px; }
-        .ssg-docs-num-list { margin: 8px 0 8px 18px; padding: 0; }
-        .ssg-docs-num-list li { margin-bottom: 4px; }
-
-        .ssg-docs-link { color: ${HUD_COLOR_CYAN}; text-decoration: none; }
-        .ssg-docs-link:hover { text-decoration: underline; }
-        .ssg-docs-hr { border: none; border-top: 1px solid #242c37; margin: 14px 0; }
-
-        .ssg-deck-grid {
-            display: flex;
-            flex-direction: column;
-            gap: 16px;
-            margin-top: 12px;
-        }
-        .ssg-deck-card {
-            background: #11151c;
-            border: 1px solid #242c37;
-            border-radius: 5px;
-            padding: 12px 14px;
-        }
-        .ssg-deck-cat-title {
-            font-size: 13px;
-            font-weight: bold;
-            color: ${HUD_COLOR_CYAN};
-            border-bottom: 1px solid rgba(0, 229, 255, 0.25);
-            padding-bottom: 6px;
-            margin-bottom: 10px;
-            font-family: 'Courier New', monospace;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-        .ssg-deck-sub-group {
-            margin-bottom: 10px;
-            padding-left: 6px;
-        }
-        .ssg-deck-sub-group:last-child {
-            margin-bottom: 0;
-        }
-        .ssg-deck-sub-title {
-            font-size: 11px;
-            font-weight: bold;
-            color: #38bdf8;
-            margin-bottom: 6px;
-            font-family: monospace;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .ssg-deck-sub-title::before {
-            content: "•";
-            color: ${HUD_COLOR_CYAN};
-        }
-        .ssg-deck-tags-cloud {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 5px;
-            padding-left: 12px;
-        }
-        .ssg-deck-tag {
-            background: rgba(22, 27, 34, 0.9);
-            border: 1px solid rgba(0, 229, 255, 0.25);
-            color: #d1d5db;
-            font-family: monospace;
-            font-size: 10px;
-            padding: 2px 7px;
-            border-radius: 3px;
-            transition: all 0.15s ease;
-            cursor: default;
-        }
-        .ssg-deck-tag:hover {
-            border-color: ${HUD_COLOR_CYAN};
-            color: #ffffff;
-            background: rgba(0, 229, 255, 0.15);
-        }
-    `;
-    document.head.appendChild(style);
+function clampHudPosition(el, left, top) {
+    const width = (el && el.offsetWidth) || 310;
+    const height = (el && el.offsetHeight) || 0;
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    const maxBottomTop = height > 0
+        ? Math.max(8, window.innerHeight - height - 16)
+        : Math.max(8, window.innerHeight - 60);
+    const maxTop = Math.min(Math.max(8, window.innerHeight - 60), maxBottomTop);
+    return {
+        left: Math.round(Math.min(Math.max(8, left), maxLeft)),
+        top: Math.round(Math.min(Math.max(8, top), maxTop))
+    };
+}
+
+function ensureHudWithinViewportBottom(el) {
+    if (!el || el.style.display === "none") return;
+    const height = el.offsetHeight || 0;
+    if (height <= 0) return;
+
+    const maxBottomY = window.innerHeight - 16;
+    const maxTop = Math.max(8, maxBottomY - height);
+
+    if (
+        cachedHudPosition &&
+        typeof cachedHudPosition.top === "number" &&
+        Number.isFinite(cachedHudPosition.top)
+    ) {
+        const preferredTop = Math.max(8, cachedHudPosition.top);
+        el.style.top = Math.round(Math.min(preferredTop, maxTop)) + "px";
+        return;
+    }
+
+    if (el.dataset && el.dataset.ssgAutoClamped === "true") {
+        const defaultTop = 60;
+        const nextTop = Math.round(Math.min(defaultTop, maxTop));
+        el.style.top = nextTop + "px";
+        if (defaultTop <= maxTop) {
+            delete el.dataset.ssgAutoClamped;
+        }
+        return;
+    }
+
+    const parsedTop = parseFloat(el.style.top);
+    const currentTop = Number.isFinite(parsedTop) ? parsedTop : (el.offsetTop || 60);
+    if (currentTop + height > maxBottomY) {
+        el.style.top = Math.round(maxTop) + "px";
+        if (el.dataset && !el.style.left) {
+            el.dataset.ssgAutoClamped = "true";
+        }
+    }
+}
+
+function reclampHudAfterResize(el) {
+    if (!el || el.style.display === "none") return;
+    ensureHudWithinViewportBottom(el);
+    if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => ensureHudWithinViewportBottom(el));
+    }
+}
+
+function applySavedHudPosition(el) {
+    if (!el) return;
+    if (
+        !cachedHudPosition ||
+        typeof cachedHudPosition.left !== "number" ||
+        !Number.isFinite(cachedHudPosition.left) ||
+        typeof cachedHudPosition.top !== "number" ||
+        !Number.isFinite(cachedHudPosition.top)
+    ) {
+        el.style.left = "";
+        el.style.top = "";
+        el.style.right = "";
+        if (el.dataset) {
+            delete el.dataset.ssgAutoClamped;
+        }
+        ensureHudWithinViewportBottom(el);
+        return;
+    }
+    const { left, top } = cachedHudPosition;
+    const clamped = clampHudPosition(el, left, top);
+    el.style.left = clamped.left + "px";
+    el.style.top = clamped.top + "px";
+    el.style.right = "auto";
+    ensureHudWithinViewportBottom(el);
+}
+
+function clampToggleBadgePosition(el, left, top) {
+    const width = (el && el.offsetWidth) || 124;
+    const height = (el && el.offsetHeight) || 28;
+    const margin = 8;
+    const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+    const maxTop = Math.max(margin, window.innerHeight - height - margin);
+    return {
+        left: Math.round(Math.min(Math.max(margin, left), maxLeft)),
+        top: Math.round(Math.min(Math.max(margin, top), maxTop))
+    };
+}
+
+function applySavedToggleBadgePosition(el) {
+    if (!el) return;
+    if (
+        !cachedTogglePosition ||
+        typeof cachedTogglePosition.left !== "number" ||
+        !Number.isFinite(cachedTogglePosition.left) ||
+        typeof cachedTogglePosition.top !== "number" ||
+        !Number.isFinite(cachedTogglePosition.top)
+    ) {
+        el.style.left = "";
+        el.style.top = "";
+        el.style.right = "";
+        return;
+    }
+    const { left, top } = cachedTogglePosition;
+    const clamped = clampToggleBadgePosition(el, left, top);
+    el.style.left = clamped.left + "px";
+    el.style.top = clamped.top + "px";
+    el.style.right = "auto";
+}
+
+function makeToggleBadgeDraggable(el, app) {
+    const DRAG_THRESHOLD_PX = 4;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+    let isDragging = false;
+    let suppressNextClick = false;
+
+    function cleanupListeners() {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+    }
+
+    function onPointerMove(e) {
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (!isDragging && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+            isDragging = true;
+            suppressNextClick = true;
+            el.classList.add("is-dragging");
+        }
+        if (isDragging) {
+            e.preventDefault();
+            const clamped = clampToggleBadgePosition(el, origLeft + dx, origTop + dy);
+            el.style.left = clamped.left + "px";
+            el.style.top = clamped.top + "px";
+            el.style.right = "auto";
+        }
+    }
+
+    function onPointerUp(e) {
+        cleanupListeners();
+        if (!isDragging) return;
+
+        isDragging = false;
+        el.classList.remove("is-dragging");
+        const rect = el.getBoundingClientRect();
+        const clamped = clampToggleBadgePosition(el, rect.left, rect.top);
+        el.style.left = clamped.left + "px";
+        el.style.top = clamped.top + "px";
+        el.style.right = "auto";
+
+        writeGlobalTogglePosition(clamped);
+    }
+
+    el.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        suppressNextClick = false;
+        isDragging = false;
+        const rect = el.getBoundingClientRect();
+        startX = e.clientX;
+        startY = e.clientY;
+        origLeft = rect.left;
+        origTop = rect.top;
+        window.addEventListener("pointermove", onPointerMove);
+        window.addEventListener("pointerup", onPointerUp);
+        window.addEventListener("pointercancel", onPointerUp);
+    });
+
+    el.addEventListener("click", (e) => {
+        if (suppressNextClick) {
+            suppressNextClick = false;
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
+        toggleHUD(app);
+    });
+
+    el.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        el.style.left = "";
+        el.style.right = "";
+        el.style.top = "";
+        writeGlobalTogglePosition(null);
+    });
 }
 
 function makeDraggable(element, handle) {
     let pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
+    let didMove = false;
     handle.onmousedown = dragMouseDown;
 
     function dragMouseDown(e) {
-        if (e.target.tagName === "INPUT" || e.target.tagName === "BUTTON") return;
+        if (e.target.closest("input, button")) return;
         e.preventDefault();
         pos3 = e.clientX;
         pos4 = e.clientY;
+        didMove = false;
         document.onmouseup = closeDragElement;
         document.onmousemove = elementDrag;
     }
@@ -1096,6 +857,9 @@ function makeDraggable(element, handle) {
         e.preventDefault();
         pos1 = pos3 - e.clientX;
         pos2 = pos4 - e.clientY;
+        if (pos1 !== 0 || pos2 !== 0) {
+            didMove = true;
+        }
         pos3 = e.clientX;
         pos4 = e.clientY;
         element.style.top = (element.offsetTop - pos2) + "px";
@@ -1106,6 +870,17 @@ function makeDraggable(element, handle) {
     function closeDragElement() {
         document.onmouseup = null;
         document.onmousemove = null;
+        if (!didMove) return;
+
+        const clamped = clampHudPosition(element, element.offsetLeft, element.offsetTop);
+        element.style.left = clamped.left + "px";
+        element.style.top = clamped.top + "px";
+        element.style.right = "auto";
+        if (element.dataset) {
+            delete element.dataset.ssgAutoClamped;
+        }
+
+        saveHudPosition(clamped);
     }
 }
 
@@ -1119,11 +894,42 @@ function closeContextMenu() {
 function promptForNodeRename(itemData, app) {
     if (!itemData.node) return;
 
+    if (itemData.isSocket) {
+        if (!itemData.moduleId || itemData.moduleId === "Select Module..." || itemData.moduleId === "No Modules Found") return;
+
+        const socketNode = itemData.node;
+        const attachedNode = itemData.attachedNode;
+        const currentTargetName = attachedNode?.properties?.hud_custom_title || socketNode.properties?.hud_custom_title || itemData.display || "";
+
+        const input = prompt("Rename Module (Max 16 chars):", currentTargetName);
+        if (input === null) return;
+
+        const trimmed = input.trim().substring(0, 16);
+        if (trimmed) {
+            socketNode.properties = socketNode.properties || {};
+            socketNode.properties.hud_custom_title = trimmed;
+            if (attachedNode) {
+                attachedNode.properties = attachedNode.properties || {};
+                attachedNode.properties.hud_custom_title = trimmed;
+                attachedNode.title = trimmed;
+            }
+        } else {
+            if (socketNode.properties) delete socketNode.properties.hud_custom_title;
+            if (attachedNode) {
+                if (attachedNode.properties) delete attachedNode.properties.hud_custom_title;
+                const schema = itemData.moduleId && window.SSG_ModuleRegistry ? window.SSG_ModuleRegistry[itemData.moduleId] : null;
+                attachedNode.title = schema?.display_name || attachedNode.comfyClass || attachedNode.type || "SSG Module";
+            }
+        }
+
+        if (app.graph) app.graph.setDirtyCanvas(true, true);
+        renderHUDContent(app);
+        return;
+    }
+
     const node = itemData.node;
     const currentName = node.title || "";
-    const promptMsg = `Rename Node (Max 16 chars):`;
-
-    const input = prompt(promptMsg, currentName);
+    const input = prompt("Rename Node (Max 16 chars):", currentName);
     if (input === null) return;
 
     const trimmed = input.trim().substring(0, 16);
@@ -1134,19 +940,15 @@ function promptForNodeRename(itemData, app) {
         node.title = trimmed;
     } else {
         delete node.properties.hud_custom_title;
-        const defaultClass = node.comfyClass || node.type || "SSG Node";
-        node.title = defaultClass;
+        node.title = node.comfyClass || node.type || "SSG Node";
     }
 
-    if (app.graph) {
-        app.graph.setDirtyCanvas(true, true);
-    }
+    if (app.graph) app.graph.setDirtyCanvas(true, true);
     renderHUDContent(app);
 }
 
 function promptForTagText(tagNode, app) {
     if (!tagNode) return;
-
     const tagWidget = tagNode.widgets?.find(w => w.name === "tag_name" || w.name === "tag");
     const currentText = tagWidget ? tagWidget.value : (tagNode.properties?.tag_name || tagNode.title || "");
 
@@ -1169,6 +971,72 @@ function promptForTagText(tagNode, app) {
     renderHUDContent(app);
 }
 
+function toggleHardBypass(itemData, app) {
+    if (!itemData?.isSocket || (!itemData.node && !itemData.attachedNode)) return;
+    const socketNode = itemData.node;
+    const attachedNode = itemData.attachedNode;
+    const isBypassed = (socketNode && (socketNode.mode === 4 || Boolean(socketNode.properties?.bypass)))
+        || (attachedNode && attachedNode.mode === 4);
+    const targetMode = isBypassed ? 0 : 4;
+    if (socketNode) {
+        socketNode.mode = targetMode;
+        if (targetMode === 0 && socketNode.properties) {
+            socketNode.properties.bypass = false;
+        }
+        if (typeof socketNode.onModeChange === "function") {
+            socketNode.onModeChange(targetMode);
+        }
+        if (typeof socketNode.updateSocketBannerState === "function") {
+            socketNode.updateSocketBannerState();
+        }
+        if (typeof window.SSG_applyHardBypassVisualState === "function") {
+            window.SSG_applyHardBypassVisualState(socketNode, targetMode === 4);
+        }
+    }
+    if (attachedNode) {
+        attachedNode.mode = targetMode;
+        if (typeof attachedNode.onModeChange === "function") {
+            attachedNode.onModeChange(targetMode);
+        }
+        if (typeof attachedNode._ssgSyncHardBypass === "function") {
+            attachedNode._ssgSyncHardBypass();
+        } else if (typeof window.SSG_applyHardBypassVisualState === "function") {
+            window.SSG_applyHardBypassVisualState(attachedNode, targetMode === 4);
+        }
+        if (typeof attachedNode.updateStatusBanner === "function") {
+            attachedNode.updateStatusBanner();
+        }
+        if (typeof attachedNode.syncModuleState === "function") {
+            attachedNode.syncModuleState();
+        }
+    }
+
+    window.dispatchEvent(new CustomEvent("ssg:hard_bypass_changed", {
+        detail: { channel_id: itemData.id, bypassed: targetMode === 4 }
+    }));
+
+    if (app.graph) {
+        app.graph._version = (app.graph._version || 0) + 1;
+        app.graph.setDirtyCanvas(true, true);
+    }
+    if (app.canvas) {
+        app.canvas.setDirty(true, true);
+    }
+    renderHUDContent(app);
+}
+
+function toggleSoftBypass(itemData, app) {
+    if (!itemData?.isSocket || typeof itemData.softBypassToggle !== "function" || itemData.bypassMode === "hard") {
+        return;
+    }
+    itemData.softBypassToggle();
+    if (typeof window.SSG_updateHUDState === "function") {
+        window.SSG_updateHUDState(app);
+    } else {
+        renderHUDContent(app);
+    }
+}
+
 function showContextMenu(e, itemData, app) {
     e.preventDefault();
     e.stopPropagation();
@@ -1182,8 +1050,7 @@ function showContextMenu(e, itemData, app) {
     if (itemData.isTag) {
         const focusItem = document.createElement("div");
         focusItem.className = "ssg-hud-context-item";
-        const tagLabel = formatNodeLabel("Focus Tag", itemData.node);
-        focusItem.innerHTML = `<span><span>🎯</span> ${tagLabel}</span>`;
+        focusItem.innerHTML = `<span><span>🎯</span> ${formatNodeLabel("Focus Tag", itemData.node)}</span>`;
         focusItem.onclick = () => {
             closeContextMenu();
             focusAndCenterOnNode(app, itemData.node);
@@ -1246,19 +1113,103 @@ function showContextMenu(e, itemData, app) {
         return;
     }
 
-    if (itemData.node && !itemData.isSocket) {
+    const appendSeparator = () => {
+        const sep = document.createElement("div");
+        sep.className = "ssg-hud-context-separator";
+        menu.appendChild(sep);
+    };
+
+    const canRenameSocket = itemData.isSocket && itemData.moduleId && itemData.moduleId !== "Select Module..." && itemData.moduleId !== "No Modules Found";
+    let hasTopSection = false;
+
+    if (itemData.node && (!itemData.isSocket || canRenameSocket)) {
         const renameItem = document.createElement("div");
         renameItem.className = "ssg-hud-context-item";
-        renameItem.innerHTML = `<span><span>✏️</span> Rename Node</span>`;
+        renameItem.innerHTML = `<span><span>✏️</span> ${itemData.isSocket ? "Rename Module" : "Rename Node"}</span>`;
         renameItem.onclick = () => {
             closeContextMenu();
             promptForNodeRename(itemData, app);
         };
         menu.appendChild(renameItem);
+        hasTopSection = true;
     }
 
-    if (itemData.node && (typeof itemData.onToggleSchema === "function" || itemData.node.widgets?.some(w => w.name === "[ Lock Schema ]" || w.name === "[ Edit Schema ]"))) {
-        const lockBtn = itemData.node.widgets?.find(w => w.name === "[ Lock Schema ]" || w.name === "[ Edit Schema ]");
+    // Bypass section: Soft Bypass (Bypass Module) then Hard Bypass (Bypass Socket)
+    const canBypassSocket = itemData.isSocket && (itemData.node || itemData.attachedNode);
+    const canSoftBypass = canBypassSocket && typeof itemData.softBypassToggle === "function" && itemData.bypassMode !== "hard";
+    if (canBypassSocket) {
+        if (hasTopSection) appendSeparator();
+
+        if (canSoftBypass) {
+            const isSoft = itemData.bypassMode === "soft";
+            const softBypassItem = document.createElement("div");
+            softBypassItem.className = "ssg-hud-context-item";
+            softBypassItem.innerHTML = `<span><span>${isSoft ? "▶" : "⏸"}</span> ${isSoft ? "Enable Module" : "Bypass Module"}</span><span class="ssg-hud-context-hint">Ctrl+Click</span>`;
+            softBypassItem.onclick = () => {
+                closeContextMenu();
+                toggleSoftBypass(itemData, app);
+            };
+            menu.appendChild(softBypassItem);
+        }
+
+        const socketNode = itemData.node;
+        const attachedNode = itemData.attachedNode;
+        const isBypassed = (socketNode && (socketNode.mode === 4 || Boolean(socketNode.properties?.bypass)))
+            || (attachedNode && attachedNode.mode === 4);
+
+        const bypassItem = document.createElement("div");
+        bypassItem.className = "ssg-hud-context-item";
+        bypassItem.innerHTML = `<span><span>${isBypassed ? "⚡" : "⊘"}</span> ${isBypassed ? "Enable Socket" : "Bypass Socket"}</span><span class="ssg-hud-context-hint">Ctrl+Alt+Click</span>`;
+        bypassItem.onclick = () => {
+            closeContextMenu();
+            toggleHardBypass(itemData, app);
+        };
+        menu.appendChild(bypassItem);
+    }
+
+    if (menu.children.length > 0) appendSeparator();
+
+    const focusMasterItem = document.createElement("div");
+    focusMasterItem.className = "ssg-hud-context-item";
+    focusMasterItem.innerHTML = `<span><span>🎯</span> ${formatNodeLabel(itemData.masterFocusLabel || "Focus Transmitter", itemData.node)}</span>`;
+    focusMasterItem.onclick = () => {
+        closeContextMenu();
+        if (itemData.node) focusAndCenterOnNode(app, itemData.node);
+    };
+    menu.appendChild(focusMasterItem);
+
+    if (itemData.extraFocus && Array.isArray(itemData.extraFocus)) {
+        itemData.extraFocus.forEach(extra => {
+            if (extra.node) {
+                const subFocusItem = document.createElement("div");
+                subFocusItem.className = "ssg-hud-context-item";
+                subFocusItem.innerHTML = `<span><span>🎯</span> ${formatNodeLabel(extra.label, extra.node)}</span>`;
+                subFocusItem.onclick = () => {
+                    closeContextMenu();
+                    focusAndCenterOnNode(app, extra.node);
+                };
+                menu.appendChild(subFocusItem);
+            }
+        });
+    }
+
+    // Category & node utilities below focus section
+    const utilityItems = [];
+
+    if (itemData.catKey && Array.isArray(customRowOrder[itemData.catKey]) && customRowOrder[itemData.catKey].length > 0) {
+        const resetOrderItem = document.createElement("div");
+        resetOrderItem.className = "ssg-hud-context-item";
+        resetOrderItem.innerHTML = `<span><span>↺</span> Reset Category Order (Pipeline)</span>`;
+        resetOrderItem.onclick = () => {
+            closeContextMenu();
+            saveCustomRowOrder(itemData.catKey, null, app);
+            renderHUDContent(app);
+        };
+        utilityItems.push(resetOrderItem);
+    }
+
+    const lockBtn = findSchemaToggleWidget(itemData.node);
+    if (itemData.node && (typeof itemData.onToggleSchema === "function" || lockBtn)) {
         const isEdit = itemData.node._isEditMode === true || itemData.isEditing === true;
         const schemaItem = document.createElement("div");
         schemaItem.className = "ssg-hud-context-item";
@@ -1272,7 +1223,7 @@ function showContextMenu(e, itemData, app) {
             }
             renderHUDContent(app);
         };
-        menu.appendChild(schemaItem);
+        utilityItems.push(schemaItem);
     }
 
     if (itemData.canSpawnRx && typeof itemData.onSpawnRx === "function") {
@@ -1283,7 +1234,7 @@ function showContextMenu(e, itemData, app) {
             closeContextMenu();
             itemData.onSpawnRx(ev);
         };
-        menu.appendChild(spawnRxItem);
+        utilityItems.push(spawnRxItem);
     } else if (itemData.isSocket && itemData.moduleId && typeof itemData.onSpawnModule === "function" && itemData.canSpawnModule) {
         const spawnModItem = document.createElement("div");
         spawnModItem.className = "ssg-hud-context-item";
@@ -1292,52 +1243,12 @@ function showContextMenu(e, itemData, app) {
             closeContextMenu();
             itemData.onSpawnModule(ev);
         };
-        menu.appendChild(spawnModItem);
+        utilityItems.push(spawnModItem);
     }
 
-    if (itemData.isSocket && itemData.isTransceiver && itemData.isModuleSpawned && typeof itemData.onCycleBus === "function") {
-        const busItem = document.createElement("div");
-        busItem.className = "ssg-hud-context-item";
-        const shadowTag = itemData.busRole === "SHADOW" ? " (Shadow)" : "";
-        busItem.innerHTML = `<span><span>🛣️</span> Cycle Bus Lane (B${itemData.busLane}${shadowTag})</span>`;
-        busItem.onclick = () => {
-            closeContextMenu();
-            itemData.onCycleBus();
-            renderHUDContent(app);
-        };
-        menu.appendChild(busItem);
-    }
-
-    const sep = document.createElement("div");
-    sep.className = "ssg-hud-context-separator";
-    menu.appendChild(sep);
-
-    const focusMasterItem = document.createElement("div");
-    focusMasterItem.className = "ssg-hud-context-item";
-    const masterLabel = formatNodeLabel(itemData.masterFocusLabel || "Focus Transmitter", itemData.node);
-    focusMasterItem.innerHTML = `<span><span>🎯</span> ${masterLabel}</span>`;
-    focusMasterItem.onclick = () => {
-        closeContextMenu();
-        if (itemData.node) {
-            focusAndCenterOnNode(app, itemData.node);
-        }
-    };
-    menu.appendChild(focusMasterItem);
-
-    if (itemData.extraFocus && Array.isArray(itemData.extraFocus)) {
-        itemData.extraFocus.forEach(extra => {
-            if (extra.node) {
-                const subFocusItem = document.createElement("div");
-                subFocusItem.className = "ssg-hud-context-item";
-                const satLabel = formatNodeLabel(extra.label, extra.node);
-                subFocusItem.innerHTML = `<span><span>🎯</span> ${satLabel}</span>`;
-                subFocusItem.onclick = () => {
-                    closeContextMenu();
-                    focusAndCenterOnNode(app, extra.node);
-                };
-                menu.appendChild(subFocusItem);
-            }
-        });
+    if (utilityItems.length > 0) {
+        appendSeparator();
+        utilityItems.forEach(el => menu.appendChild(el));
     }
 
     document.body.appendChild(menu);
@@ -1352,802 +1263,8 @@ function showContextMenu(e, itemData, app) {
     setTimeout(() => document.addEventListener("pointerdown", onOutsideClick), 10);
 }
 
-const TITLE_BAR_OFFSET_Y = 15;
-
-function getActiveCanvasGraph(app) {
-    return app?.canvas?.subgraph || app?.canvas?.graph || app?.graph;
-}
-
-function attachNodeToCursor(app, node, onDropCallback = null) {
-    if (!app?.canvas || !node) return;
-
-    const canvas = app.canvas;
-    const activeGraph = getActiveCanvasGraph(app);
-
-    canvas.selectNode(node);
-    if (activeGraph) activeGraph.setDirtyCanvas(true, true);
-
-    const originalMouse = node.onMouseDown;
-    node._ssgDragging = true;
-
-    function onPointerMove(ev) {
-        const ds = canvas.ds;
-        const canvasRect = canvas.canvas.getBoundingClientRect();
-        const graphX = (ev.clientX - canvasRect.left) / ds.scale - ds.offset[0];
-        const graphY = (ev.clientY - canvasRect.top) / ds.scale - ds.offset[1];
-
-        node.pos = [graphX - (node.size[0] / 2), graphY + TITLE_BAR_OFFSET_Y];
-        if (activeGraph) activeGraph.setDirtyCanvas(true, false);
-    }
-
-    function onPointerDown(ev) {
-        if (hudContainer && hudContainer.contains(ev.target)) return;
-        if (activeDocsModal && activeDocsModal.contains(ev.target)) return;
-
-        ev.preventDefault();
-        ev.stopPropagation();
-        ev.stopImmediatePropagation();
-
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerdown", onPointerDown, true);
-
-        delete node._ssgDragging;
-        if (originalMouse) node.onMouseDown = originalMouse;
-
-        if (typeof onDropCallback === "function") {
-            onDropCallback(node);
-        }
-
-        canvas.selectNode(node);
-        if (activeGraph) activeGraph.setDirtyCanvas(true, true);
-    }
-
-    window.addEventListener("pointermove", onPointerMove);
-    setTimeout(() => {
-        window.addEventListener("pointerdown", onPointerDown, true);
-    }, 60);
-}
-
-function spawnPaletteNode(nodeType, app, e) {
-    const activeGraph = getActiveCanvasGraph(app);
-    if (!activeGraph || typeof LiteGraph === "undefined") return;
-
-    const node = LiteGraph.createNode(nodeType);
-    if (!node) return;
-
-    activeGraph.add(node);
-
-    const ds = app.canvas.ds;
-    const canvasRect = app.canvas.canvas.getBoundingClientRect();
-    const graphX = (e.clientX - canvasRect.left) / ds.scale - ds.offset[0];
-    const graphY = (e.clientY - canvasRect.top) / ds.scale - ds.offset[1];
-    node.pos = [graphX - (node.size[0] / 2), graphY + TITLE_BAR_OFFSET_Y];
-
-    attachNodeToCursor(app, node);
-}
-
-function spawnBoundSatellite(channelId, app, e) {
-    const activeGraph = getActiveCanvasGraph(app);
-    if (!activeGraph || typeof LiteGraph === "undefined") return;
-
-    const satNode = LiteGraph.createNode("SSGSmartSatellite");
-    if (!satNode) return;
-
-    activeGraph.add(satNode);
-
-    const record = getChannelRecord(channelId);
-    const gen = record?.generation || 1;
-
-    satNode.properties = satNode.properties || {};
-    satNode.properties.bound_channel = channelId;
-    satNode.properties.bound_generation = gen;
-    satNode._ssgBoundChannel = channelId;
-    satNode._ssgBoundGeneration = gen;
-
-    const chW = satNode.widgets?.find(w => w.name === "channel");
-    if (chW) {
-        if (!chW.options) chW.options = {};
-        if (!chW.options.values) chW.options.values = [];
-        if (!chW.options.values.includes(channelId)) chW.options.values.push(channelId);
-        chW.value = channelId;
-    }
-
-    const boundGenW = satNode.widgets?.find(w => w.name === "bound_generation");
-    if (boundGenW) {
-        boundGenW.value = gen;
-    }
-
-    if (record && record.tracks && record.tracks.length > 0) {
-        while (satNode.outputs && satNode.outputs.length > 0) {
-            satNode.removeOutput(0);
-        }
-        satNode.outputs = [];
-
-        record.tracks.forEach((track, idx) => {
-            const cleanName = sanitizeAndTruncateText(track.name, 16);
-            const cleanType = track.type || "*";
-            satNode.addOutput(cleanName, cleanType);
-            const newSlot = satNode.outputs[idx];
-            if (newSlot) {
-                newSlot._trackIdx = track.index !== undefined ? track.index : idx;
-            }
-        });
-
-        satNode.properties.satellite_manifest = record.tracks.map(track => ({
-            index: track.index,
-            name: track.name,
-            type: track.type
-        }));
-
-        satNode._ssgTrackMismatch = false;
-        satNode._isSpawned = true;
-        satNode.properties.is_pruned = false;
-        satNode.properties.setup_completed = false;
-
-        const actionBtn = satNode.widgets?.find(w => w.name === "[ Prune Unused ]" || w.name === "[ Spawn Tracks ]");
-        if (actionBtn) {
-            actionBtn.name = "[ Prune Unused ]";
-            actionBtn.label = "[ Prune Unused ]";
-            actionBtn.triggerDraw?.();
-        }
-
-        const bannerW = satNode.widgets?.find(w => w.name === "channel_display");
-        if (bannerW) bannerW.triggerDraw?.();
-
-        const targetHeight = Math.max(80, (satNode.outputs.length * 20) + 95);
-        updateNodeBounds(satNode, SSG_DEFAULT_WIDTH, targetHeight);
-    }
-
-    const ds = app.canvas.ds;
-    const canvasRect = app.canvas.canvas.getBoundingClientRect();
-    const graphX = (e.clientX - canvasRect.left) / ds.scale - ds.offset[0];
-    const graphY = (e.clientY - canvasRect.top) / ds.scale - ds.offset[1];
-    satNode.pos = [graphX - (satNode.size[0] / 2), graphY + TITLE_BAR_OFFSET_Y];
-
-    attachNodeToCursor(app, satNode);
-}
-
-function spawnBoundGatePair(channelId, app, e) {
-    const activeGraph = getActiveCanvasGraph(app);
-    if (!activeGraph || typeof LiteGraph === "undefined") return;
-
-    const cleanBase = channelId.replace(/_(TX|RX)$/, "");
-    const relayChan = `${cleanBase}_TX`;
-    const returnChan = `${cleanBase}_RX`;
-
-    const relayNode = LiteGraph.createNode("SSGSmartGateRelay");
-    const returnNode = LiteGraph.createNode("SSGSmartGateReturn");
-    if (!relayNode || !returnNode) return;
-
-    activeGraph.add(relayNode);
-    activeGraph.add(returnNode);
-
-    const txRecord = getChannelRecord(relayChan);
-    const tracks = txRecord?.tracks || [];
-    const gen = txRecord?.generation || 1;
-
-    relayNode.properties = relayNode.properties || {};
-    relayNode.properties.channel_id = relayChan;
-    relayNode.properties.bound_channel = relayChan;
-    relayNode.properties.bound_generation = gen;
-    relayNode.properties.relay_manifest = JSON.stringify(tracks);
-    relayNode._ssgBoundGeneration = gen;
-    relayNode._ssgBoundChannel = relayChan;
-
-    const relayChW = relayNode.widgets?.find(w => w.name === "channel");
-    if (relayChW) {
-        if (!relayChW.options) relayChW.options = {};
-        if (!relayChW.options.values) relayChW.options.values = [];
-        if (!relayChW.options.values.includes(relayChan)) relayChW.options.values.push(relayChan);
-        relayChW.value = relayChan;
-    }
-
-    while (relayNode.outputs && relayNode.outputs.length > 0) relayNode.removeOutput(0);
-    tracks.forEach((track, idx) => {
-        relayNode.addOutput(track.name || `SSG_${idx}`, track.type || "*");
-    });
-    const targetRelayHeight = Math.max(80, (tracks.length * 20) + 95);
-    updateNodeBounds(relayNode, SSG_DEFAULT_WIDTH, targetRelayHeight);
-
-    returnNode.properties = returnNode.properties || {};
-    returnNode.properties.channel_id = returnChan;
-    returnNode.properties.bound_channel = returnChan;
-    returnNode.properties.bound_generation = gen;
-    returnNode.properties.return_manifest = JSON.stringify(tracks);
-    returnNode._ssgBoundGeneration = gen;
-    returnNode._ssgBoundChannel = returnChan;
-
-    const returnChW = returnNode.widgets?.find(w => w.name === "channel");
-    if (returnChW) {
-        if (!returnChW.options) returnChW.options = {};
-        if (!returnChW.options.values) returnChW.options.values = [];
-        if (!returnChW.options.values.includes(returnChan)) returnChW.options.values.push(returnChan);
-        returnChW.value = returnChan;
-    }
-
-    while (returnNode.inputs && returnNode.inputs.length > 0) returnNode.removeInput(0);
-    tracks.forEach((track, idx) => {
-        returnNode.addInput(track.name || `SSG_${idx}`, track.type || "*");
-    });
-    const targetReturnHeight = Math.max(80, (tracks.length * 20) + 95);
-    updateNodeBounds(returnNode, SSG_DEFAULT_WIDTH, targetReturnHeight);
-
-    if (tracks.length > 0) {
-        registerChannel(returnChan, tracks, gen, false);
-    }
-
-    const ds = app.canvas.ds;
-    const canvasRect = app.canvas.canvas.getBoundingClientRect();
-    const graphX = (e.clientX - canvasRect.left) / ds.scale - ds.offset[0];
-    const graphY = (e.clientY - canvasRect.top) / ds.scale - ds.offset[1];
-    relayNode.pos = [graphX - (relayNode.size[0] / 2), graphY + TITLE_BAR_OFFSET_Y];
-    returnNode.pos = [relayNode.pos[0] + relayNode.size[0] + 40, relayNode.pos[1]];
-
-    attachNodeToCursor(app, relayNode, (droppedRelay) => {
-        returnNode.pos = [droppedRelay.pos[0] + droppedRelay.size[0] + 40, droppedRelay.pos[1]];
-        activeGraph.setDirtyCanvas(true, true);
-    });
-}
-
-function resolveModuleNodeType(modId, schema) {
-    if (schema?.node_type && LiteGraph.registered_node_types[schema.node_type]) {
-        return schema.node_type;
-    }
-    if (schema?.class_type && LiteGraph.registered_node_types[schema.class_type]) {
-        return schema.class_type;
-    }
-
-    const cleanId = modId.replace(/^ssg_module_/, "");
-    const pascal = cleanId.split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join("");
-    const directCandidate = `SSG${pascal}`;
-
-    if (LiteGraph.registered_node_types[directCandidate]) {
-        return directCandidate;
-    }
-
-    const registeredKeys = Object.keys(LiteGraph.registered_node_types || {});
-    for (const k of registeredKeys) {
-        const lowerK = k.toLowerCase();
-        if (lowerK === directCandidate.toLowerCase() || (schema?.display_name && lowerK.includes(schema.display_name.toLowerCase().replace(/\s+/g, "")))) {
-            return k;
-        }
-    }
-
-    return null;
-}
-
-function spawnBoundModule(socketChanId, modId, app, e) {
-    const activeGraph = getActiveCanvasGraph(app);
-    if (!activeGraph || typeof LiteGraph === "undefined" || !modId) return;
-
-    const schema = window.SSG_ModuleRegistry ? window.SSG_ModuleRegistry[modId] : null;
-    const nodeType = resolveModuleNodeType(modId, schema);
-
-    if (!nodeType) {
-        console.warn(`[SSG HUD] Could not resolve LiteGraph node type for module '${modId}'.`);
-        return;
-    }
-
-    const modNode = LiteGraph.createNode(nodeType);
-    if (!modNode) return;
-
-    activeGraph.add(modNode);
-
-    modNode.properties = modNode.properties || {};
-    modNode.properties.target_socket = socketChanId;
-
-    const sockW = modNode.widgets?.find(w => w.name === "target_socket");
-    if (sockW) {
-        if (!sockW.options) sockW.options = {};
-        if (!sockW.options.values) sockW.options.values = [];
-        if (!sockW.options.values.includes(socketChanId)) sockW.options.values.push(socketChanId);
-        sockW.value = socketChanId;
-        if (typeof sockW.callback === "function") sockW.callback(socketChanId);
-    }
-
-    const ds = app.canvas.ds;
-    const canvasRect = app.canvas.canvas.getBoundingClientRect();
-    const graphX = (e.clientX - canvasRect.left) / ds.scale - ds.offset[0];
-    const graphY = (e.clientY - canvasRect.top) / ds.scale - ds.offset[1];
-    modNode.pos = [graphX - (modNode.size[0] / 2), graphY + TITLE_BAR_OFFSET_Y];
-
-    attachNodeToCursor(app, modNode);
-}
-
-function renderSimpleMarkdown(mdText, extensionFolder = "ComfyUI-SSG-Smart-Suite") {
-    if (!mdText) return "<p>No documentation found.</p>";
-
-    let text = mdText.replace(/\r\n/g, "\n");
-
-    text = text
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-
-    text = text.replace(/\\rightarrow/g, "→").replace(/\$\\rightarrow\$/g, "→");
-
-    text = text.replace(/```([a-z]*)\n([\s\S]*?)```/g, '<pre class="ssg-docs-pre"><code>$2</code></pre>');
-    text = text.replace(/`([^`]+)`/g, '<span class="ssg-docs-code">$1</span>');
-
-    text = text.replace(/\[!\[(.*?)\]\((.*?)\)\]\((.*?)\)/g, (match, alt, imgSrc, targetUrl) => {
-        let cleanImgSrc = imgSrc.trim();
-        if (!cleanImgSrc.startsWith("http://") && !cleanImgSrc.startsWith("https://") && !cleanImgSrc.startsWith("data:")) {
-            cleanImgSrc = cleanImgSrc.replace(/^(\.\/|\/)?(web\/)?/, "");
-            cleanImgSrc = `/extensions/${extensionFolder}/${cleanImgSrc}`;
-        }
-        return `<a href="${targetUrl.trim()}" target="_blank" rel="noopener noreferrer"><img src="${cleanImgSrc}" alt="${alt}" class="ssg-docs-img-badge" /></a>`;
-    });
-
-    text = text.replace(/!\[(.*?)\]\((.*?)\)/g, (match, alt, src) => {
-        let cleanSrc = src.trim();
-        if (!cleanSrc.startsWith("http://") && !cleanSrc.startsWith("data:")) {
-            cleanSrc = cleanSrc.replace(/^(\.\/|\/)?(web\/)?/, "");
-            cleanSrc = `/extensions/${extensionFolder}/${cleanSrc}`;
-        }
-        return `<img src="${cleanSrc}" alt="${alt}" class="ssg-docs-img" />`;
-    });
-
-    text = text.replace(/\[(.*?)\]\((.*?)\)/g, (match, label, url) => {
-        return `<a href="${url.trim()}" target="_blank" rel="noopener noreferrer" class="ssg-docs-link">${label}</a>`;
-    });
-
-    text = text.replace(/((?:^(?:&gt;|>)[ \t]?[^\n]*(?:\n|$))+)/gm, (bqMatch) => {
-        const lines = bqMatch.trim().split("\n").map(l => l.replace(/^(?:&gt;|>)[ \t]?/, "").trim()).filter(Boolean);
-        return `<blockquote class="ssg-docs-quote">${lines.map(l => `<p>${l}</p>`).join("")}</blockquote>\n`;
-    });
-
-    text = text.replace(/^(?:---|\*\*\*|___)[ \t]*$/gm, '<hr class="ssg-docs-hr" />');
-
-    text = text.replace(/((?:^|\n)\|[^\n]+\|\n\|[-:| ]+\|\n(?:\|[^\n]+\|\n?)+)/g, (tableMatch) => {
-        const lines = tableMatch.trim().split("\n").map(l => l.trim()).filter(Boolean);
-        if (lines.length < 2) return tableMatch;
-
-        const parseCells = (row) => row.replace(/^\||\|$/g, "").split("|").map(c => c.trim());
-        const headerCells = parseCells(lines[0]);
-
-        let ths = headerCells.map(c => `<th>${c}</th>`).join("");
-        let trs = "";
-
-        for (let i = 2; i < lines.length; i++) {
-            const rowCells = parseCells(lines[i]);
-            const tds = rowCells.map(c => `<td>${c}</td>`).join("");
-            trs += `<tr>${tds}</tr>`;
-        }
-
-        return `<div class="ssg-docs-table-wrap"><table class="ssg-docs-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`;
-    });
-
-    text = text.replace(/^#### (.*$)/gim, '<div class="ssg-docs-h4">$1</div>');
-    text = text.replace(/^### (.*$)/gim, '<div class="ssg-docs-h3">$1</div>');
-    text = text.replace(/^## (.*$)/gim, '<div class="ssg-docs-h2">$1</div>');
-    text = text.replace(/^# (.*$)/gim, '<div class="ssg-docs-h1">$1</div>');
-
-    text = text.replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>');
-    text = text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    text = text.replace(/\*(.*?)\*/g, '<em>$1</em>');
-
-    text = text.replace(/((?:^[ \t]*[-*][ \t]+.*(?:\n|$))+)/gm, (listBlock) => {
-        const items = listBlock.trim().split(/\n/).map(item => {
-            return `<li>${item.replace(/^[ \t]*[-*][ \t]+/, "")}</li>`;
-        }).join("");
-        return `<ul class="ssg-docs-list">${items}</ul>`;
-    });
-
-    text = text.replace(/((?:^[ \t]*\d+\.[ \t]+.*(?:\n|$))+)/gm, (listBlock) => {
-        const items = listBlock.trim().split(/\n/).map(item => {
-            return `<li>${item.replace(/^[ \t]*\d+\.[ \t]+/, "")}</li>`;
-        }).join("");
-        return `<ol class="ssg-docs-num-list">${items}</ol>`;
-    });
-
-    const blocks = text.split(/\n{2,}/);
-    text = blocks.map(block => {
-        const trimmed = block.trim();
-        if (!trimmed) return "";
-        if (
-            trimmed.startsWith("<div") ||
-            trimmed.startsWith("<blockquote") ||
-            trimmed.startsWith("<pre") ||
-            trimmed.startsWith("<ul") ||
-            trimmed.startsWith("<ol") ||
-            trimmed.startsWith("<hr") ||
-            trimmed.startsWith("<table")
-        ) {
-            return trimmed;
-        }
-        return `<p>${trimmed.replace(/\n/g, "<br/>")}</p>`;
-    }).join("\n");
-
-    return text;
-}
-
-function renderJsonDeckCard(deckData, deckTitle) {
-    const card = document.createElement("div");
-    card.className = "ssg-docs-card";
-
-    const title = document.createElement("div");
-    title.className = "ssg-docs-h1";
-    title.textContent = `Library Deck: ${deckTitle}`;
-    card.appendChild(title);
-
-    const desc = document.createElement("p");
-    desc.style.color = "#94a3b8";
-    desc.style.marginBottom = "14px";
-    desc.textContent = "Interactive Taxonomy & Wildcard Dictionary. Token hierarchies below are resolved dynamically by prompt appliances.";
-    card.appendChild(desc);
-
-    const grid = document.createElement("div");
-    grid.className = "ssg-deck-grid";
-
-    function formatTitle(raw) {
-        return String(raw).replace(/_/g, " ").trim();
-    }
-
-    function resolveChipMetadata(item) {
-        if (item === null || item === undefined) return { label: "", tooltip: "" };
-        if (typeof item !== "object") return { label: String(item), tooltip: String(item) };
-
-        const label = item.chip_label || item.label || item.name || item.token || item.id || "Tag";
-        const tooltip = item.token || item.prompt || item.desc || item.id || label;
-        return { label: String(label), tooltip: String(tooltip) };
-    }
-
-    function buildRecursiveGroup(parentEl, key, value) {
-        if (value === null || value === undefined) return;
-
-        if (Array.isArray(value)) {
-            const group = document.createElement("div");
-            group.className = "ssg-deck-sub-group";
-
-            if (key) {
-                const subTitle = document.createElement("div");
-                subTitle.className = "ssg-deck-sub-title";
-                subTitle.textContent = formatTitle(key);
-                group.appendChild(subTitle);
-            }
-
-            const cloud = document.createElement("div");
-            cloud.className = "ssg-deck-tags-cloud";
-
-            value.forEach(item => {
-                if (typeof item === "object" && item !== null) {
-                    const meta = resolveChipMetadata(item);
-                    const tagEl = document.createElement("span");
-                    tagEl.className = "ssg-deck-tag";
-                    tagEl.textContent = meta.label;
-                    if (meta.tooltip && meta.tooltip !== meta.label) {
-                        tagEl.title = `Prompt: ${meta.tooltip}`;
-                    }
-                    cloud.appendChild(tagEl);
-                } else {
-                    const tagEl = document.createElement("span");
-                    tagEl.className = "ssg-deck-tag";
-                    tagEl.textContent = String(item);
-                    cloud.appendChild(tagEl);
-                }
-            });
-
-            group.appendChild(cloud);
-            parentEl.appendChild(group);
-        } else if (typeof value === "object") {
-            const subGroup = document.createElement("div");
-            subGroup.className = "ssg-deck-sub-group";
-
-            if (key) {
-                const subTitle = document.createElement("div");
-                subTitle.className = "ssg-deck-sub-title";
-                subTitle.textContent = formatTitle(key);
-                subGroup.appendChild(subTitle);
-            }
-
-            for (const [subKey, subVal] of Object.entries(value)) {
-                buildRecursiveGroup(subGroup, subKey, subVal);
-            }
-
-            parentEl.appendChild(subGroup);
-        } else {
-            const group = document.createElement("div");
-            group.className = "ssg-deck-sub-group";
-
-            const cloud = document.createElement("div");
-            cloud.className = "ssg-deck-tags-cloud";
-
-            const tagEl = document.createElement("span");
-            tagEl.className = "ssg-deck-tag";
-            tagEl.textContent = key ? `${formatTitle(key)}: ${value}` : String(value);
-
-            cloud.appendChild(tagEl);
-            group.appendChild(cloud);
-            parentEl.appendChild(group);
-        }
-    }
-
-    for (const [categoryKey, categoryVal] of Object.entries(deckData)) {
-        if (categoryKey === "has_r18") continue;
-
-        const catCard = document.createElement("div");
-        catCard.className = "ssg-deck-card";
-
-        const catTitle = document.createElement("div");
-        catTitle.className = "ssg-deck-cat-title";
-        catTitle.textContent = formatTitle(categoryKey);
-        catCard.appendChild(catTitle);
-
-        buildRecursiveGroup(catCard, null, categoryVal);
-        grid.appendChild(catCard);
-    }
-
-    card.appendChild(grid);
-    return card;
-}
-
-function closeDocsModal() {
-    if (activeDocsModal && activeDocsModal.parentNode) {
-        activeDocsModal.parentNode.removeChild(activeDocsModal);
-    }
-    activeDocsModal = null;
-}
-
-async function openDocsModal() {
-    closeDocsModal();
-    createHUDStyles();
-
-    const backdrop = document.createElement("div");
-    backdrop.className = "ssg-docs-backdrop";
-
-    backdrop.addEventListener("pointerdown", e => {
-        if (e.target === backdrop) closeDocsModal();
-        e.stopPropagation();
-    });
-
-    const win = document.createElement("div");
-    win.className = "ssg-docs-window";
-    win.addEventListener("pointerdown", e => e.stopPropagation());
-
-    const header = document.createElement("div");
-    header.className = "ssg-docs-header";
-
-    const titleEl = document.createElement("div");
-    titleEl.className = "ssg-docs-title";
-    const initialVer = cachedSuiteVersion ? `v${cachedSuiteVersion}` : "v4.0";
-    titleEl.innerHTML = `<span>SSG Smart Suite Manual & Documentation</span><span class="ssg-docs-code" style="margin-left: 8px;">${initialVer}</span>`;
-
-    const closeBtn = document.createElement("button");
-    closeBtn.className = "ssg-docs-close-btn";
-    closeBtn.innerHTML = "&times;";
-    closeBtn.onclick = closeDocsModal;
-
-    header.appendChild(titleEl);
-    header.appendChild(closeBtn);
-    win.appendChild(header);
-
-    const body = document.createElement("div");
-    body.className = "ssg-docs-body";
-
-    const sidebar = document.createElement("div");
-    sidebar.className = "ssg-docs-sidebar";
-
-    const content = document.createElement("div");
-    content.className = "ssg-docs-content";
-
-    body.appendChild(sidebar);
-    body.appendChild(content);
-    win.appendChild(body);
-    backdrop.appendChild(win);
-    document.body.appendChild(backdrop);
-    activeDocsModal = backdrop;
-
-    let suiteDocs = { version: cachedSuiteVersion, readme: null, manual: null, hud_guide: cachedHudGuide };
-    try {
-        const suiteResp = await fetch("/ssg/suite/docs");
-        if (suiteResp.ok) {
-            suiteDocs = await suiteResp.json();
-            if (suiteDocs.version) {
-                cachedSuiteVersion = suiteDocs.version;
-                titleEl.innerHTML = `<span>SSG Smart Suite Manual & Documentation</span><span class="ssg-docs-code" style="margin-left: 8px;">v${cachedSuiteVersion}</span>`;
-                updateHUDTitleDisplay();
-            }
-            if (suiteDocs.hud_guide) {
-                cachedHudGuide = suiteDocs.hud_guide;
-            }
-        }
-    } catch (e) {
-        console.warn("[SSG HUD] /ssg/suite/docs endpoint not available:", e);
-    }
-
-    let modulesDocs = { modules_readme: null, modules_manual: null, matrix_doc: null, modules: [], decks: [] };
-    try {
-        const modResp = await fetch("/ssg/docs");
-        if (modResp.ok) {
-            modulesDocs = await modResp.json();
-        }
-    } catch (e) {
-        // Smart Modules not installed
-    }
-
-    const suiteTabs = [
-        {
-            id: "hud_guide",
-            title: "HUD Command Guide",
-            content: cachedHudGuide || suiteDocs.hud_guide || "No HUD documentation found.",
-            folder: "ComfyUI-SSG-Smart-Suite"
-        },
-        {
-            id: "suite_docs",
-            title: "Smart Suite",
-            isDual: true,
-            readme: suiteDocs.readme,
-            manual: suiteDocs.manual,
-            folder: "ComfyUI-SSG-Smart-Suite"
-        }
-    ];
-
-    if (modulesDocs.modules_readme || modulesDocs.modules_manual) {
-        suiteTabs.push({
-            id: "modules_docs",
-            title: "Smart Modules",
-            isDual: true,
-            readme: modulesDocs.modules_readme,
-            manual: modulesDocs.modules_manual,
-            folder: "ComfyUI-SSG-Smart-Modules"
-        });
-    }
-
-    const moduleApplianceTabs = [];
-    if (modulesDocs.modules && Array.isArray(modulesDocs.modules)) {
-        modulesDocs.modules.forEach(mod => {
-            moduleApplianceTabs.push({
-                id: `mod_${mod.id}`,
-                title: mod.title || mod.id,
-                isModule: true,
-                manual: mod.manual,
-                folder: "ComfyUI-SSG-Smart-Modules"
-            });
-        });
-    }
-
-    const libraryTabs = [];
-
-    if (modulesDocs.matrix_doc) {
-        libraryTabs.push({
-            id: "nethub_matrix",
-            title: "NetHub Matrix",
-            content: modulesDocs.matrix_doc,
-            folder: "ComfyUI-SSG-Smart-Modules"
-        });
-    }
-
-    if (modulesDocs.decks && Array.isArray(modulesDocs.decks)) {
-        modulesDocs.decks.forEach(deck => {
-            libraryTabs.push({
-                id: `deck_${deck.id}`,
-                title: deck.title,
-                isDeck: true,
-                deckData: deck.data,
-                folder: "ComfyUI-SSG-Smart-Modules"
-            });
-        });
-    }
-
-    function renderDualDocCard(readmeText, manualText, folder) {
-        const card = document.createElement("div");
-        card.className = "ssg-docs-card";
-
-        const subBar = document.createElement("div");
-        subBar.className = "ssg-docs-sub-bar";
-
-        const readmeBtn = document.createElement("button");
-        readmeBtn.className = "ssg-docs-sub-btn active";
-        readmeBtn.textContent = "Overview (README)";
-
-        const manualBtn = document.createElement("button");
-        manualBtn.className = "ssg-docs-sub-btn";
-        manualBtn.textContent = "Full Manual";
-
-        const docViewer = document.createElement("div");
-        docViewer.innerHTML = renderSimpleMarkdown(readmeText || "No overview provided.", folder);
-
-        readmeBtn.onclick = () => {
-            readmeBtn.classList.add("active");
-            manualBtn.classList.remove("active");
-            docViewer.innerHTML = renderSimpleMarkdown(readmeText || "No overview provided.", folder);
-        };
-
-        manualBtn.onclick = () => {
-            manualBtn.classList.add("active");
-            readmeBtn.classList.remove("active");
-            docViewer.innerHTML = renderSimpleMarkdown(manualText || "No detailed manual provided.", folder);
-        };
-
-        subBar.appendChild(readmeBtn);
-        subBar.appendChild(manualBtn);
-        card.appendChild(subBar);
-        card.appendChild(docViewer);
-        return card;
-    }
-
-    async function loadTabContent(tab) {
-        content.scrollTop = 0;
-        content.innerHTML = "";
-
-        if (tab.isDeck) {
-            content.appendChild(renderJsonDeckCard(tab.deckData, tab.title));
-        } else if (tab.content) {
-            content.innerHTML = `<div class="ssg-docs-card">${renderSimpleMarkdown(tab.content, tab.folder)}</div>`;
-        } else if (tab.isDual) {
-            content.appendChild(renderDualDocCard(tab.readme, tab.manual, tab.folder));
-        } else if (tab.isModule) {
-            const card = document.createElement("div");
-            card.className = "ssg-docs-card";
-            card.innerHTML = renderSimpleMarkdown(tab.manual || "No manual provided.", tab.folder);
-            content.appendChild(card);
-        }
-    }
-
-    const secPacksHeader = document.createElement("div");
-    secPacksHeader.className = "ssg-docs-sec-header";
-    secPacksHeader.textContent = "SSG Smart Packs";
-    sidebar.appendChild(secPacksHeader);
-
-    const allButtons = [];
-
-    suiteTabs.forEach((tab, index) => {
-        const btn = document.createElement("button");
-        btn.className = `ssg-docs-tab-btn ${index === 0 ? "active" : ""}`;
-        btn.textContent = tab.title;
-        btn.onclick = () => {
-            allButtons.forEach(b => b.classList.remove("active"));
-            btn.classList.add("active");
-            loadTabContent(tab);
-        };
-        allButtons.push(btn);
-        sidebar.appendChild(btn);
-    });
-
-    if (moduleApplianceTabs.length > 0) {
-        const secModulesHeader = document.createElement("div");
-        secModulesHeader.className = "ssg-docs-sec-header";
-        secModulesHeader.textContent = "SSG Smart Modules";
-        sidebar.appendChild(secModulesHeader);
-
-        moduleApplianceTabs.forEach(tab => {
-            const btn = document.createElement("button");
-            btn.className = "ssg-docs-tab-btn";
-            btn.textContent = tab.title;
-            btn.onclick = () => {
-                allButtons.forEach(b => b.classList.remove("active"));
-                btn.classList.add("active");
-                loadTabContent(tab);
-            };
-            allButtons.push(btn);
-            sidebar.appendChild(btn);
-        });
-    }
-
-    if (libraryTabs.length > 0) {
-        const secLibrariesHeader = document.createElement("div");
-        secLibrariesHeader.className = "ssg-docs-sec-header";
-        secLibrariesHeader.textContent = "SSG Core Libraries";
-        sidebar.appendChild(secLibrariesHeader);
-
-        libraryTabs.forEach(tab => {
-            const btn = document.createElement("button");
-            btn.className = "ssg-docs-tab-btn";
-            btn.textContent = tab.title;
-            btn.onclick = () => {
-                allButtons.forEach(b => b.classList.remove("active"));
-                btn.classList.add("active");
-                loadTabContent(tab);
-            };
-            allButtons.push(btn);
-            sidebar.appendChild(btn);
-        });
-    }
-
-    loadTabContent(suiteTabs[0]);
-}
-
 export function renderHUDContent(app) {
+    if (app) activeHudApp = app;
     if (!hudContainer) return;
 
     const body = hudContainer.querySelector(".ssg-hud-body");
@@ -2162,21 +1279,23 @@ export function renderHUDContent(app) {
     const sockets = [];
     const tags = [];
 
-    const registry = window.SSG_PipeRegistry || {};
-    const socketRegistry = window.SSG_SocketRegistry || {};
-    const allGraphNodes = app?.graph ? getAllGraphNodes(app.graph) : [];
+    const canvasState = syncActiveCanvasGlobals(app);
+    const activeCanvasId = canvasState.canvasId;
+    if (hasWorkflowHudSourceChanged(app)) {
+        syncScopedHudStateIfNeeded(app, { skipRender: true });
+    }
+    const registry = canvasState.pipeRegistry || {};
+    const socketRegistry = canvasState.socketRegistry || {};
+    const allGraphNodes = app?.graph
+        ? getAllGraphNodes(app.graph).filter(n => n && (!n.graph || getCanvasIdForGraph(n.graph) === activeCanvasId))
+        : [];
 
     function findBoundSatellites(channelId) {
         const sats = [];
         allGraphNodes.forEach(n => {
             if (n && n.type === "SSGSmartSatellite") {
                 const bChan = n.properties?.bound_channel || n.widgets?.find(w => w.name === "channel")?.value;
-                if (bChan === channelId) {
-                    sats.push({
-                        label: `Focus Satellite`,
-                        node: n
-                    });
-                }
+                if (bChan === channelId) sats.push({ label: "Focus Satellite", node: n });
             }
         });
         return sats;
@@ -2210,8 +1329,8 @@ export function renderHUDContent(app) {
 
             const boundSats = findBoundSatellites(chanId);
             let tier = isEditing ? "tier-yellow" : getNodeDiagnosticTier(sourceNode, record);
-
             let satTelemetryItem = null;
+
             if (tier !== "tier-orange") {
                 const masterGen = record.generation || 1;
                 for (const satItem of boundSats) {
@@ -2238,6 +1357,7 @@ export function renderHUDContent(app) {
 
             pipes.push({
                 id: chanId,
+                catKey: "pipes",
                 display: resolveCustomDisplay(sourceNode, chanId),
                 node: sourceNode,
                 masterFocusLabel: "Focus Pipe",
@@ -2247,12 +1367,13 @@ export function renderHUDContent(app) {
                 badgeText: null,
                 tierClass: tier,
                 isHighlighted: isHigh,
+                bypassMode: resolveStandardNodeBypassMode(sourceNode),
                 satelliteAlert: satTelemetryItem,
                 canSpawnRx: true,
                 onSpawnRx: (e) => spawnBoundSatellite(chanId, app, e),
                 onToggleSchema: () => {
                     if (sourceNode) {
-                        const lockBtn = sourceNode.widgets?.find(w => w.name === "[ Lock Schema ]" || w.name === "[ Edit Schema ]");
+                        const lockBtn = findSchemaToggleWidget(sourceNode);
                         if (lockBtn && typeof lockBtn.callback === "function") lockBtn.callback();
                     }
                 }
@@ -2270,8 +1391,8 @@ export function renderHUDContent(app) {
             const isBankB = isRouterBankB(switchW?.value);
             const boundSats = findBoundSatellites(chanId);
             let tier = isEditing ? "tier-yellow" : getNodeDiagnosticTier(sourceNode, record);
-
             let satTelemetryItem = null;
+
             if (tier !== "tier-orange") {
                 const masterGen = record.generation || 1;
                 for (const satItem of boundSats) {
@@ -2298,6 +1419,7 @@ export function renderHUDContent(app) {
 
             routers.push({
                 id: chanId,
+                catKey: "routers",
                 display: resolveCustomDisplay(sourceNode, chanId),
                 node: sourceNode,
                 masterFocusLabel: "Focus Router",
@@ -2308,6 +1430,7 @@ export function renderHUDContent(app) {
                 badgeClass: isBankB ? "ssg-hud-badge-bank-b" : "ssg-hud-badge-active",
                 tierClass: tier,
                 isHighlighted: isHigh,
+                bypassMode: resolveStandardNodeBypassMode(sourceNode),
                 satelliteAlert: satTelemetryItem,
                 canSpawnRx: true,
                 onSpawnRx: (e) => spawnBoundSatellite(chanId, app, e),
@@ -2324,7 +1447,7 @@ export function renderHUDContent(app) {
                 },
                 onToggleSchema: () => {
                     if (sourceNode) {
-                        const lockBtn = sourceNode.widgets?.find(w => w.name === "[ Lock Schema ]" || w.name === "[ Edit Schema ]");
+                        const lockBtn = findSchemaToggleWidget(sourceNode);
                         if (lockBtn && typeof lockBtn.callback === "function") lockBtn.callback();
                     }
                 }
@@ -2360,7 +1483,7 @@ export function renderHUDContent(app) {
             if (isInjecting) {
                 if (!relayNode || !returnNode) {
                     tier = "tier-orange";
-                    affiliateAlert = `✖ Gate Pair Missing on Canvas`;
+                    affiliateAlert = "✖ Gate Pair Missing on Canvas";
                 } else {
                     if (returnInputs.length > 0 && returnInputs.some(i => i.link === null || i.link === undefined)) {
                         tier = "tier-orange";
@@ -2368,7 +1491,7 @@ export function renderHUDContent(app) {
                     } else if (relayOutputs.length !== trackCount || returnInputs.length !== trackCount) {
                         if (tier !== "tier-orange") {
                             tier = "tier-yellow";
-                            affiliateAlert = `⚠ Affiliates Sync Required`;
+                            affiliateAlert = "⚠ Affiliates Sync Required";
                         }
                     } else {
                         const rGen = relayNode.properties?.bound_generation ?? relayNode._ssgBoundGeneration;
@@ -2376,7 +1499,7 @@ export function renderHUDContent(app) {
                         if ((rGen !== undefined && rGen < masterGen) || (retGen !== undefined && retGen < masterGen)) {
                             if (tier !== "tier-orange") {
                                 tier = "tier-yellow";
-                                affiliateAlert = `⚠ Affiliates Desync (Pending Sync)`;
+                                affiliateAlert = "⚠ Affiliates Desync (Pending Sync)";
                             }
                         }
                     }
@@ -2404,6 +1527,7 @@ export function renderHUDContent(app) {
 
             gates.push({
                 id: chanId,
+                catKey: "gates",
                 display: resolveCustomDisplay(masterGateNode, cleanBase),
                 node: masterGateNode,
                 masterFocusLabel: "Focus Gate",
@@ -2414,6 +1538,7 @@ export function renderHUDContent(app) {
                 badgeClass: isInjecting ? "ssg-hud-badge-active" : "ssg-hud-badge-bypass",
                 tierClass: tier,
                 isHighlighted: isHigh,
+                bypassMode: resolveStandardNodeBypassMode(masterGateNode),
                 affiliateAlert: affiliateAlert,
                 canSpawnRx: !hasPair,
                 isPairSpawned: hasPair,
@@ -2432,7 +1557,7 @@ export function renderHUDContent(app) {
                 },
                 onToggleSchema: () => {
                     if (masterGateNode) {
-                        const lockBtn = masterGateNode.widgets?.find(w => w.name === "[ Lock Schema ]" || w.name === "[ Edit Schema ]");
+                        const lockBtn = findSchemaToggleWidget(masterGateNode);
                         if (lockBtn && typeof lockBtn.callback === "function") lockBtn.callback();
                     }
                 }
@@ -2466,6 +1591,7 @@ export function renderHUDContent(app) {
 
         vaults.push({
             id: chanId,
+            catKey: "vaults",
             display: resolveCustomDisplay(n, chanId),
             node: n,
             masterFocusLabel: "Focus Vault",
@@ -2475,6 +1601,7 @@ export function renderHUDContent(app) {
             badgeClass: badgeClass,
             tierClass: tierClass,
             isHighlighted: isHigh,
+            bypassMode: resolveStandardNodeBypassMode(n),
             canSpawnRx: false,
             onToggleState: () => {
                 if (cacheW && flushW) {
@@ -2494,7 +1621,7 @@ export function renderHUDContent(app) {
                 }
             },
             onToggleSchema: () => {
-                const lockBtn = n.widgets?.find(w => w.name === "[ Lock Schema ]" || w.name === "[ Edit Schema ]");
+                const lockBtn = findSchemaToggleWidget(n);
                 if (lockBtn && typeof lockBtn.callback === "function") lockBtn.callback();
             }
         });
@@ -2506,18 +1633,22 @@ export function renderHUDContent(app) {
         const modId = record.module_id || sNode.properties?.module_id;
         const schema = modId && window.SSG_ModuleRegistry ? window.SSG_ModuleRegistry[modId] : null;
 
+        const attachedModNode = findAttachedModuleNode(socketChanId, modId, allGraphNodes);
+        const hasModuleActive = Boolean(attachedModNode) || checkSocketHasModule(socketChanId, modId, allGraphNodes);
+
         let displayTitle = socketChanId;
-        if (schema?.display_name) {
+        const customTitle = attachedModNode?.properties?.hud_custom_title || sNode.properties?.hud_custom_title;
+
+        if (customTitle) {
+            displayTitle = sanitizeAndTruncateText(customTitle, 16);
+        } else if (schema?.display_name) {
             displayTitle = sanitizeAndTruncateText(schema.display_name, 16);
         } else if (modId && modId !== "Select Module..." && modId !== "No Modules Found") {
             displayTitle = sanitizeAndTruncateText(modId.replace(/^ssg_module_/, ""), 16);
         }
 
         const isHigh = isChannelHighlighted(socketChanId);
-        const attachedModNode = findAttachedModuleNode(socketChanId, modId, allGraphNodes);
-        const hasModuleActive = Boolean(attachedModNode) || checkSocketHasModule(socketChanId, modId, allGraphNodes);
 
-        // Inherit the physical socket's true diagnostic tier
         let tierClass = (sNode._isEditMode || sNode.properties?.is_editing) ? "tier-yellow" : "tier-nominal";
         let alertText = null;
 
@@ -2532,13 +1663,17 @@ export function renderHUDContent(app) {
         }
 
         const isTransceiver = isTransceiverModule(modId);
-        const busLane = sNode.properties?.bus_lane || record.bus_lane || 1;
-        const busRole = sNode.properties?.bus_role || record.bus_role || "ACTIVE";
-        const partnerId = sNode.properties?.router_partner_id || record.router_partner_id || null;
 
-        // Collision Sniffer: Verify no duplicate active module on this lane without router arbitration
+        const busLane = sNode.properties?.bus_lane ?? record.bus_lane ?? 1;
+        const busRole = sNode.properties?.bus_role ?? record.bus_role ?? "ACTIVE";
+        const partnerId = sNode.properties?.router_partner_id ?? record.router_partner_id ?? null;
+
         let hasBusCollision = false;
-        if (hasModuleActive && isTransceiver) {
+
+        const cleanModKey = (modId || "").toLowerCase().replace(/^ssg_module_/, "").replace(/^ssg_/, "").replace(/_/g, "");
+        const isCollisionExempt = cleanModKey.includes("moneyshot") || cleanModKey.includes("mugshot");
+
+        if (hasModuleActive && busLane !== 0 && !isCollisionExempt) {
             for (const [otherChanId, otherRec] of Object.entries(socketRegistry)) {
                 if (otherChanId === socketChanId || !otherRec?.node) continue;
                 const otherNode = otherRec.node;
@@ -2546,12 +1681,13 @@ export function renderHUDContent(app) {
                 if (!otherModId) continue;
 
                 const sameModule = isSameModuleType(modId, otherModId);
-                const otherLane = otherNode.properties?.bus_lane || otherRec.bus_lane || 1;
-                const otherRole = otherNode.properties?.bus_role || otherRec.bus_role || "ACTIVE";
+                const otherLane = otherNode.properties?.bus_lane ?? otherRec.bus_lane ?? 1;
+                const otherRole = otherNode.properties?.bus_role ?? otherRec.bus_role ?? "ACTIVE";
+
+                if (otherLane === 0) continue;
 
                 if (sameModule && otherLane === busLane) {
-                    const isCoupledPair = (partnerId === otherChanId) ||
-                                          (otherNode.properties?.router_partner_id === socketChanId);
+                    const isCoupledPair = (partnerId === otherChanId) || (otherNode.properties?.router_partner_id === socketChanId);
                     const isArbitrated = isCoupledPair && (
                         (busRole === "ACTIVE" && otherRole === "SHADOW") ||
                         (busRole === "SHADOW" && otherRole === "ACTIVE")
@@ -2570,20 +1706,36 @@ export function renderHUDContent(app) {
             alertText = `⚠ Bus Collision: Duplicate ${displayTitle} on Lane ${busLane}`;
         }
 
+        const activeModNode = attachedModNode || allGraphNodes.find(n =>
+            n && (n.properties?.target_socket === socketChanId || n.widgets?.find(w => w.name === "target_socket")?.value === socketChanId)
+        );
+        const socketState = inspectSocketBypassAndBadges(sNode, activeModNode);
+        if (typeof window.SSG_applyHardBypassVisualState === "function") {
+            window.SSG_applyHardBypassVisualState(sNode, socketState.isHardBypassed);
+            if (activeModNode) {
+                window.SSG_applyHardBypassVisualState(activeModNode, socketState.isHardBypassed);
+            }
+        }
+
         sockets.push({
             id: socketChanId,
+            catKey: "sockets",
             display: displayTitle,
             moduleId: modId,
             node: sNode,
-            attachedNode: attachedModNode,
+            attachedNode: activeModNode || attachedModNode,
             masterFocusLabel: "Focus Socket",
-            extraFocus: attachedModNode ? [{ label: `Focus ${displayTitle}`, node: attachedModNode }] : [],
+            extraFocus: (activeModNode || attachedModNode) ? [{ label: "Focus Module", node: activeModNode || attachedModNode }] : [],
             isEditing: false,
             badgeText: null,
             tierClass: tierClass,
             isHighlighted: isHigh,
             affiliateAlert: alertText,
             isSocket: true,
+            isBypassed: Boolean(socketState.bypassMode),
+            bypassMode: socketState.bypassMode,
+            visibleModeBadges: socketState.visibleBadges,
+            softBypassToggle: socketState.softBypassToggle,
             isTransceiver: isTransceiver,
             busLane: busLane,
             busRole: busRole,
@@ -2594,7 +1746,7 @@ export function renderHUDContent(app) {
             isModuleSpawned: hasModuleActive,
             onSpawnModule: (e) => spawnBoundModule(socketChanId, modId, app, e),
             onCycleBus: () => {
-                const nextLane = (busLane % 5) + 1;
+                const nextLane = busLane === 0 ? 1 : (busLane % 5) + 1;
                 if (typeof sNode.setBusLane === "function") {
                     sNode.setBusLane(nextLane, true);
                 } else {
@@ -2621,6 +1773,7 @@ export function renderHUDContent(app) {
 
         tags.push({
             id: tagId,
+            catKey: "tags",
             display: tagTitle,
             node: n,
             isTag: true,
@@ -2628,40 +1781,32 @@ export function renderHUDContent(app) {
             badgeClass: "ssg-hud-badge-active",
             tierClass: tier,
             isHighlighted: isHigh,
+            bypassMode: resolveStandardNodeBypassMode(n),
             canSpawnRx: false
         });
     }
 
-    const sortFn = (a, b) => a.display.localeCompare(b.display, undefined, { numeric: true, sensitivity: 'base' });
-    pipes.sort(sortFn);
-    routers.sort(sortFn);
-    gates.sort(sortFn);
-    vaults.sort(sortFn);
-    sockets.sort(sortFn);
-    tags.sort(sortFn);
+    const pipelineRankMap = computePipelineOrderMap(allGraphNodes, app);
+    const orderedPipes = orderCategoryItems(pipes, pipelineRankMap, customRowOrder.pipes);
+    const orderedRouters = orderCategoryItems(routers, pipelineRankMap, customRowOrder.routers);
+    const orderedGates = orderCategoryItems(gates, pipelineRankMap, customRowOrder.gates);
+    const orderedVaults = orderCategoryItems(vaults, pipelineRankMap, customRowOrder.vaults);
+    const orderedSockets = orderCategoryItems(sockets, pipelineRankMap, customRowOrder.sockets);
+    const orderedTags = orderCategoryItems(tags, pipelineRankMap, customRowOrder.tags);
 
-    function filterList(items) {
-        if (!searchQuery) return items;
-        const q = searchQuery.toLowerCase();
-        return items.filter(item =>
-            item.display.toLowerCase().includes(q) ||
-            item.id.toLowerCase().includes(q) ||
-            (item.moduleId && item.moduleId.toLowerCase().includes(q))
-        );
-    }
+    const hudDragState = { catKey: null, draggedId: null };
 
     function buildCategory(title, items, catKey) {
-        const filtered = filterList(items);
-        if (filtered.length === 0) return;
+        if (!items || items.length === 0) return;
 
-        const isCollapsed = !searchQuery && collapsedCategories.has(catKey);
+        const isCollapsed = collapsedCategories.has(catKey);
 
         const catDiv = document.createElement("div");
         catDiv.className = "ssg-hud-category";
 
         const catTitle = document.createElement("div");
         catTitle.className = "ssg-hud-cat-title";
-        catTitle.innerHTML = `<span>${title} (${filtered.length})</span><span class="ssg-hud-cat-arrow ${isCollapsed ? "" : "open"}">▶</span>`;
+        catTitle.innerHTML = `<span>${title} (${items.length})</span><span class="ssg-hud-cat-arrow ${isCollapsed ? "" : "open"}">▶</span>`;
 
         const catContent = document.createElement("div");
         catContent.className = "ssg-hud-cat-content";
@@ -2673,21 +1818,37 @@ export function renderHUDContent(app) {
             } else {
                 collapsedCategories.add(catKey);
             }
-            saveCollapsedCategories();
+            saveCollapsedCategories(app);
             renderHUDContent(app);
         };
 
         catDiv.appendChild(catTitle);
 
-        filtered.forEach(item => {
+        const categoryItemIds = items.map(it => String(it.id));
+
+        items.forEach(item => {
+            const bypassMode = item.bypassMode || null;
+            const isRowBypassed = Boolean(bypassMode);
+            const rowClasses = [
+                "ssg-hud-channel-row",
+                item.tierClass || "tier-nominal",
+                item.isHighlighted ? "highlighted" : "",
+                isRowBypassed ? "is-bypassed" : "",
+                bypassMode === "hard" ? "is-hard-bypassed" : "",
+                bypassMode === "soft" ? "is-soft-bypassed" : ""
+            ].filter(Boolean).join(" ");
+
             const row = document.createElement("div");
-            row.className = `ssg-hud-channel-row ${item.tierClass || "tier-nominal"} ${item.isHighlighted ? "highlighted" : ""}`;
+            row.className = rowClasses;
 
             const header = document.createElement("div");
             header.className = "ssg-hud-channel-header";
 
             const leftSec = document.createElement("div");
             leftSec.className = "ssg-hud-header-left";
+
+            const dragHandle = createRowDragHandle();
+            leftSec.appendChild(dragHandle);
 
             const nameSpan = document.createElement("span");
             nameSpan.className = "ssg-hud-row-title";
@@ -2741,13 +1902,9 @@ export function renderHUDContent(app) {
                     };
                     rightSec.appendChild(spawnModBtn);
                 } else if (item.isModuleSpawned) {
-                    // Universal Extensible Mode Badge Cluster Ingestion (Renders for ALL modules)
-                    const activeNode = item.attachedNode || allGraphNodes.find(n => 
-                        n && (n.properties?.target_socket === item.id || n.widgets?.find(w => w.name === "target_socket")?.value === item.id)
-                    );
-
-                    const rawModeData = activeNode?.getHUDModeBadge?.() || item.node?.getHUDModeBadge?.();
-                    const badgeList = Array.isArray(rawModeData) ? rawModeData : (rawModeData ? [rawModeData] : []);
+                    const badgeList = Array.isArray(item.visibleModeBadges)
+                        ? item.visibleModeBadges
+                        : [];
 
                     if (badgeList.length > 0) {
                         const clusterWrap = document.createElement("div");
@@ -2758,10 +1915,9 @@ export function renderHUDContent(app) {
 
                             const mBadge = document.createElement("span");
                             mBadge.className = "ssg-hud-bus-btn";
-                            mBadge.textContent = `[${modeBadgeData.text}]`;
+                            mBadge.textContent = String(modeBadgeData.text || "");
                             if (modeBadgeData.color) {
                                 mBadge.style.color = modeBadgeData.color;
-                                mBadge.style.borderColor = modeBadgeData.color;
                             }
                             if (modeBadgeData.bgColor) {
                                 mBadge.style.backgroundColor = modeBadgeData.bgColor;
@@ -2789,33 +1945,8 @@ export function renderHUDContent(app) {
                         rightSec.appendChild(clusterWrap);
                     }
 
-                    // Bus Lane Transceiver Button (Only for Transceiver modules)
-                    if (item.isTransceiver) {
-                        const busBtn = document.createElement("span");
-                        const isShadow = item.busRole === "SHADOW";
-                        const busLabel = `[B${item.busLane}${isShadow ? "*" : ""}]`;
-                        busBtn.textContent = busLabel;
-
-                        let badgeClass = "ssg-hud-bus-btn";
-                        if (item.hasBusCollision) {
-                            badgeClass += " bus-collision";
-                            busBtn.title = `Lane ${item.busLane} (COLLISION: Duplicate module on lane). Click to cycle.`;
-                        } else if (isShadow) {
-                            badgeClass += " bus-shadow";
-                            busBtn.title = `Lane ${item.busLane} (Hot-Standby Router Bank B / Read-Only). Click to cycle ganged lane.`;
-                        } else {
-                            badgeClass += " bus-active";
-                            busBtn.title = `Lane ${item.busLane} (Active Transceiver / Read-Write). Click to cycle lane.`;
-                        }
-
-                        busBtn.className = badgeClass;
-                        busBtn.onclick = (e) => {
-                            e.stopPropagation();
-                            if (typeof item.onCycleBus === "function") {
-                                item.onCycleBus();
-                                renderHUDContent(app);
-                            }
-                        };
+                    if (item.busLane !== undefined && item.isModuleSpawned) {
+                        const busBtn = buildBusPillButton(item, app, () => renderHUDContent(app));
                         rightSec.appendChild(busBtn);
                     }
                 }
@@ -2837,17 +1968,45 @@ export function renderHUDContent(app) {
             header.appendChild(leftSec);
             header.appendChild(rightSec);
 
-            header.onclick = (e) => {
-                if (
-                    e.target.tagName === "BUTTON" ||
-                    e.target.classList.contains("ssg-hud-status-badge") ||
-                    e.target.classList.contains("ssg-hud-spawn-btn") ||
-                    e.target.classList.contains("ssg-hud-bus-btn") ||
-                    e.target.classList.contains("ssg-hud-channel-arrow")
-                ) return;
+            if (bypassMode === "hard" || bypassMode === "soft") {
+                const bypassOverlay = document.createElement("span");
+                bypassOverlay.className = `ssg-hud-bypass-overlay ${bypassMode === "hard" ? "bypass-hard" : "bypass-soft"}`;
+                bypassOverlay.textContent = bypassMode === "hard" ? "HARD BYPASSED" : "SOFT BYPASSED";
+                bypassOverlay.setAttribute("aria-hidden", "true");
+                header.appendChild(bypassOverlay);
+            }
+
+            wireCategoryRowDrag({
+                row,
+                handle: dragHandle,
+                catKey,
+                itemId: item.id,
+                dragState: hudDragState,
+                getCategoryItemIds: () => categoryItemIds,
+                onReorder: (nextOrder) => {
+                    saveCustomRowOrder(catKey, nextOrder, app);
+                    renderHUDContent(app);
+                }
+            });
+
+            nameSpan.onclick = (e) => {
+                e.stopPropagation();
+
+                if (e.ctrlKey && e.altKey) {
+                    e.preventDefault();
+                    toggleHardBypass(item, app);
+                    return;
+                }
+
+                if (e.ctrlKey && !e.altKey) {
+                    e.preventDefault();
+                    toggleSoftBypass(item, app);
+                    return;
+                }
 
                 toggleChannelHighlight(item.id);
                 renderHUDContent(app);
+                syncHaloPulseLoop(app);
                 if (app.graph) {
                     app.graph._version = (app.graph._version || 0) + 1;
                     if (typeof app.graph.setDirtyCanvas === "function") app.graph.setDirtyCanvas(true, true);
@@ -2855,15 +2014,6 @@ export function renderHUDContent(app) {
                 if (app.canvas) {
                     app.canvas.setDirty(true, true);
                     if (typeof app.canvas.draw === "function") app.canvas.draw(true, true);
-                }
-            };
-
-            header.ondblclick = (e) => {
-                e.stopPropagation();
-                if (item.isTag && item.node) {
-                    promptForTagText(item.node, app);
-                } else if (!item.isSocket) {
-                    promptForNodeRename(item, app);
                 }
             };
 
@@ -2925,6 +2075,7 @@ export function renderHUDContent(app) {
                             arrow.classList.add("open");
                             trackList.style.display = "flex";
                         }
+                        reclampHudAfterResize(hudContainer);
                     };
                 }
 
@@ -2938,43 +2089,428 @@ export function renderHUDContent(app) {
         body.appendChild(catDiv);
     }
 
-    buildCategory("Pipes", pipes, "pipes");
-    buildCategory("Routers", routers, "routers");
-    buildCategory("Gates", gates, "gates");
-    buildCategory("Vaults", vaults, "vaults");
-    buildCategory("Sockets", sockets, "sockets");
-    buildCategory("Tags", tags, "tags");
+    buildCategory("Pipes", orderedPipes, "pipes");
+    buildCategory("Routers", orderedRouters, "routers");
+    buildCategory("Gates", orderedGates, "gates");
+    buildCategory("Vaults", orderedVaults, "vaults");
+    buildCategory("Sockets", orderedSockets, "sockets");
+    buildCategory("Tags", orderedTags, "tags");
 
-    if (pipes.length === 0 && routers.length === 0 && gates.length === 0 && vaults.length === 0 && sockets.length === 0 && tags.length === 0) {
+    if (body.children.length === 0) {
         const emptyMsg = document.createElement("div");
-        emptyMsg.style.color = "#6b7280";
-        emptyMsg.style.textAlign = "center";
-        emptyMsg.style.padding = "12px 0";
-        emptyMsg.textContent = searchQuery ? "No matching channels" : "No active broadcasts";
+        emptyMsg.className = "ssg-hud-empty-msg";
+        emptyMsg.textContent = "No active broadcasts";
         body.appendChild(emptyMsg);
+    }
+
+    if (isHudVisible) {
+        reclampHudAfterResize(hudContainer);
+    }
+}
+
+function isPack2SmartAssistantAvailable() {
+    if (window.SSG_MODULES_INSTALLED === true) return true;
+    const regTypes = window.LiteGraph?.registered_node_types;
+    return Boolean(regTypes && regTypes["SSGSmartAssistant"]);
+}
+
+function isSmartAssistantNodeActive(app) {
+    if (typeof window.SSG_isSmartAssistantActive === "function") {
+        try {
+            return Boolean(window.SSG_isSmartAssistantActive(app));
+        } catch (e) {}
+    }
+    const allNodes = app?.graph ? getAllGraphNodes(app.graph) : [];
+    return allNodes.some(n => n && (n.type === "SSGSmartAssistant" || n.comfyClass === "SSGSmartAssistant"));
+}
+
+function syncAssistantToggleButton(app) {
+    if (!hudContainer) return;
+    const headerActions = hudContainer.querySelector(".ssg-hud-header-actions");
+    if (!headerActions) return;
+
+    if (!isPack2SmartAssistantAvailable()) {
+        if (assistantToggleBtnEl) {
+            assistantToggleBtnEl.remove();
+            assistantToggleBtnEl = null;
+        }
+        return;
+    }
+
+    if (!assistantToggleBtnEl) {
+        const assistantBtn = document.createElement("button");
+        assistantBtn.type = "button";
+        assistantBtn.className = "ssg-hud-icon-btn";
+        assistantBtn.textContent = "A";
+        assistantBtn.title = "Toggle SSG Smart Assistant (Zero-VRAM Supervisor)";
+        assistantBtn.onclick = (e) => {
+            e.stopPropagation();
+            if (typeof window.SSG_toggleSmartAssistant === "function") {
+                window.SSG_toggleSmartAssistant(app, hudContainer);
+            } else if (window.LiteGraph?.registered_node_types?.["SSGSmartAssistant"] && app?.graph) {
+                const existing = getAllGraphNodes(app.graph).filter(
+                    n => n && (n.type === "SSGSmartAssistant" || n.comfyClass === "SSGSmartAssistant")
+                );
+                if (existing.length > 0) {
+                    existing.forEach(n => app.graph.remove(n));
+                    fetch("/ssg/assistant/state", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ active: false })
+                    }).catch(() => {});
+                } else {
+                    const node = window.LiteGraph.createNode("SSGSmartAssistant");
+                    if (node) {
+                        app.graph.add(node);
+                        fetch("/ssg/assistant/state", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ active: true })
+                        }).catch(() => {});
+                    }
+                }
+                app.graph.setDirtyCanvas(true, true);
+            }
+            syncAssistantToggleButton(app);
+        };
+        assistantToggleBtnEl = assistantBtn;
+        if (metersToggleBtnEl && metersToggleBtnEl.parentNode === headerActions) {
+            headerActions.insertBefore(assistantToggleBtnEl, metersToggleBtnEl.nextSibling);
+        } else {
+            headerActions.appendChild(assistantToggleBtnEl);
+        }
+    }
+
+    const active = isSmartAssistantNodeActive(app);
+    assistantToggleBtnEl.classList.toggle("active", active);
+    assistantToggleBtnEl.classList.toggle("assistant-active", active);
+    assistantToggleBtnEl.setAttribute("aria-pressed", String(active));
+}
+
+function normalizeHudShortcut(raw) {
+    const cleaned = String(raw || "").trim();
+    return cleaned || DEFAULT_HUD_SHORTCUT;
+}
+
+function parseHudShortcut(shortcutStr) {
+    const raw = normalizeHudShortcut(shortcutStr);
+    const tokens = raw.split("+").map(t => t.trim()).filter(Boolean);
+    const parsed = { alt: false, ctrl: false, shift: false, meta: false, key: "" };
+    for (const tok of tokens) {
+        const low = tok.toLowerCase();
+        if (low === "alt" || low === "option") parsed.alt = true;
+        else if (low === "ctrl" || low === "control") parsed.ctrl = true;
+        else if (low === "shift") parsed.shift = true;
+        else if (low === "meta" || low === "cmd" || low === "command" || low === "super") parsed.meta = true;
+        else parsed.key = low;
+    }
+    if (!parsed.key) {
+        parsed.alt = true;
+        parsed.key = "s";
+    }
+    return parsed;
+}
+
+function matchesHudShortcut(e, shortcutStr) {
+    const target = e.target;
+    const isEditable = Boolean(target && (
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable
+    ));
+    const parsed = parseHudShortcut(shortcutStr);
+    if (isEditable && !parsed.alt && !parsed.ctrl && !parsed.meta) return false;
+    if (Boolean(e.altKey) !== parsed.alt) return false;
+    if (Boolean(e.ctrlKey) !== parsed.ctrl) return false;
+    if (Boolean(e.shiftKey) !== parsed.shift) return false;
+    if (Boolean(e.metaKey) !== parsed.meta) return false;
+
+    const evKey = String(e.key || "").toLowerCase();
+    const evCode = String(e.code || "").toLowerCase();
+    if (evKey === parsed.key) return true;
+    if (parsed.key.length === 1 && evCode === `key${parsed.key}`) return true;
+    if (parsed.key.length === 1 && evCode === `digit${parsed.key}`) return true;
+    if (parsed.key === "space" && (evKey === " " || evCode === "space")) return true;
+    return false;
+}
+
+function getAlwaysShowHud(app) {
+    const getter = app?.ui?.settings?.getSettingValue;
+    if (typeof getter === "function") {
+        try {
+            const val = getter.call(app.ui.settings, SETTING_ID_ALWAYS_SHOW_HUD);
+            if (typeof val === "boolean") return val;
+        } catch (_) {}
+    }
+    return Boolean(alwaysShowHudPref);
+}
+
+function getHudShortcut(app) {
+    const getter = app?.ui?.settings?.getSettingValue;
+    if (typeof getter === "function") {
+        try {
+            const val = getter.call(app.ui.settings, SETTING_ID_HUD_SHORTCUT);
+            if (typeof val === "string" && val.trim()) return normalizeHudShortcut(val);
+        } catch (_) {}
+    }
+    return normalizeHudShortcut(hudShortcutPref);
+}
+
+function getEnableFeed(app) {
+    const getter = app?.ui?.settings?.getSettingValue;
+    if (typeof getter === "function") {
+        try {
+            const val = getter.call(app.ui.settings, SETTING_ID_ENABLE_FEED);
+            if (typeof val === "boolean") return val;
+        } catch (_) {}
+    }
+    return Boolean(enableFeedPref);
+}
+
+function syncFeedButtonUI(app = activeHudApp) {
+    const enabled = getEnableFeed(app);
+    const active = enabled && isMediaFeedOpen();
+    setFeedButtonState({
+        enabled,
+        active,
+        tooltip: enabled
+            ? (active ? "Hide SSG Media Feed" : "Show SSG Media Feed (Images & Videos)")
+            : "SSG Media Feed is disabled. Enable 'Enable SSG Media Feed' in ComfyUI Settings -> SSG Suite -> Smart HUD before using it."
+    });
+}
+
+function syncHudToggleTooltip(app) {
+    if (!hudToggleBtn) return;
+    const shortcutLabel = getHudShortcut(app);
+    hudToggleBtn.title = `Drag to move · Click to toggle SSG Command Deck (${shortcutLabel}) · Double-click to reset position`;
+}
+
+function registerHudComfySettings(app) {
+    if (hudSettingsRegistered) return;
+    const settingsApi = app?.ui?.settings;
+    if (!settingsApi || typeof settingsApi.addSetting !== "function") return;
+    hudSettingsRegistered = true;
+
+    try {
+        settingsApi.addSetting({
+            id: SETTING_ID_ALWAYS_SHOW_HUD,
+            name: "Always Show SSG HUD Floating Badge on Canvas",
+            category: ["SSG Suite", "Smart HUD", "Always Show SSG HUD Floating Badge on Canvas"],
+            type: "boolean",
+            defaultValue: false,
+            tooltip: "Renders the draggable floating SSG HUD badge on every canvas—including blank canvases and non-SSG workflows—for instant access to the Dispensary, VRAM cleanup, telemetry meters, and docs.",
+            onChange(newVal) {
+                writeGlobalAlwaysShowHudPref(newVal);
+                updateHUDState(app);
+            }
+        });
+    } catch (err) {
+        console.warn("[SSG Smart HUD] Failed registering AlwaysShowHud setting:", err);
+    }
+
+    try {
+        settingsApi.addSetting({
+            id: SETTING_ID_HUD_SHORTCUT,
+            name: "SSG HUD Toggle Shortcut Key",
+            category: ["SSG Suite", "Smart HUD", "SSG HUD Toggle Shortcut Key"],
+            type: "text",
+            defaultValue: DEFAULT_HUD_SHORTCUT,
+            tooltip: "Editable keyboard shortcut to open or close the SSG Command Deck HUD (e.g., Alt+S, Ctrl+Shift+H).",
+            onChange(newVal) {
+                writeGlobalHudShortcutPref(newVal);
+                syncHudToggleTooltip(app);
+            }
+        });
+    } catch (err) {
+        console.warn("[SSG Smart HUD] Failed registering HudShortcut setting:", err);
+    }
+
+    try {
+        settingsApi.addSetting({
+            id: SETTING_ID_ENABLE_FEED,
+            name: "Enable SSG Media Feed",
+            category: ["SSG Suite", "Smart HUD", "Enable SSG Media Feed"],
+            type: "boolean",
+            defaultValue: false,
+            tooltip: "Replaces the need for an external feed with Pack 1's redesigned image + video feed featuring dock edges (bottom/top/left/right), smooth single-axis scrolling, hover video playback with audio control, lightbox previews, and Windows Explorer / Desktop wallpaper actions. Enabling this confirms you want to use it without accidentally covering another feed.",
+            onChange(newVal) {
+                writeGlobalEnableFeedPref(newVal);
+                setMediaFeedEnabled(Boolean(newVal));
+                syncFeedButtonUI(app);
+            }
+        });
+    } catch (err) {
+        console.warn("[SSG Smart HUD] Failed registering EnableFeed setting:", err);
+    }
+
+    alwaysShowHudPref = getAlwaysShowHud(app);
+    hudShortcutPref = getHudShortcut(app);
+    enableFeedPref = getEnableFeed(app);
+}
+
+function applyHudVisibilityState(app, nextOpen, { persist = true, skipRender = false } = {}) {
+    if (app) activeHudApp = app;
+    const shouldOpen = Boolean(nextOpen);
+    if (persist) {
+        writeStoredHudOpen(shouldOpen, app);
+    }
+
+    isHudVisible = shouldOpen;
+
+    if (hudToggleBtn) {
+        hudToggleBtn.classList.toggle("is-open", isHudVisible);
+        hudToggleBtn.setAttribute("aria-pressed", String(isHudVisible));
+    }
+
+    if (!hudContainer) {
+        syncMetricsPolling(getMetersPollCtx());
+        return;
+    }
+
+    hudContainer.style.display = isHudVisible ? "flex" : "none";
+
+    if (isHudVisible) {
+        if (dispensaryDockEl) {
+            refreshDispensaryDock(dispensaryDockEl, app);
+        }
+        if (!skipRender) {
+            renderHUDContent(app);
+        }
+        applySavedHudPosition(hudContainer);
+        reclampHudAfterResize(hudContainer);
+    } else {
+        closeContextMenu();
+    }
+    syncMetricsPolling(getMetersPollCtx());
+}
+
+function syncScopedHudStateIfNeeded(app, { forceReload = false, skipRender = false } = {}) {
+    if (app) activeHudApp = app;
+    const targetApp = app || activeHudApp;
+
+    if (!forceReload && !hasWorkflowHudSourceChanged(targetApp)) {
+        return false;
+    }
+
+    const wasVisible = isHudVisible;
+    const { isOpen } = loadScopedHudStateForWorkflow(targetApp);
+    initialHudReopenScheduled = false;
+
+    if (hudToggleBtn) {
+        applySavedToggleBadgePosition(hudToggleBtn);
+    }
+
+    if (hudContainer) {
+        hasAppliedInitialHudOpen = true;
+        applySavedHudPosition(hudContainer);
+        const isContainerDomOpen = Boolean(
+            hudContainer.style && hudContainer.style.display && hudContainer.style.display !== "none"
+        );
+        if (isOpen !== wasVisible || (!isOpen && isContainerDomOpen) || (isOpen && !isContainerDomOpen)) {
+            applyHudVisibilityState(targetApp, isOpen, { persist: false, skipRender });
+        } else if (isOpen) {
+            reclampHudAfterResize(hudContainer);
+        }
+    } else {
+        hasAppliedInitialHudOpen = false;
+        isHudVisible = false;
+    }
+
+    syncMetricsPolling(getMetersPollCtx());
+    return true;
+}
+
+function isHudEligible(app) {
+    const allNodes = app?.graph ? getAllGraphNodes(app.graph) : [];
+    const hasSSGNodes = allNodes.some(n => n && n.type && (n.type.startsWith("SSGSmart") || n.type.startsWith("SSG")));
+    return hasSSGNodes || getAlwaysShowHud(app);
+}
+
+function scheduleInitialHudReopen(app) {
+    if (app) activeHudApp = app;
+    const targetApp = app || activeHudApp;
+    const targetRoot = resolveWorkflowRootGraph(targetApp);
+    if (!targetRoot) return;
+    const hydrationEngine = (typeof window !== "undefined" && window.SSG_HydrationEngine) || SSG_HydrationEngine;
+    if (hydrationEngine?.isHydratingCanvas(targetRoot, targetApp)) return;
+
+    if (hasWorkflowHudSourceChanged(targetApp)) {
+        syncScopedHudStateIfNeeded(targetApp);
+    }
+    if (hasAppliedInitialHudOpen || initialHudReopenScheduled || readStoredHudOpen(targetApp) !== true) return;
+    initialHudReopenScheduled = true;
+
+    const run = () => {
+        initialHudReopenScheduled = false;
+        if (hasAppliedInitialHudOpen) return;
+        const runApp = app || activeHudApp;
+        const runRoot = resolveWorkflowRootGraph(runApp);
+        if (!runRoot) return;
+        const runHydrationEngine = (typeof window !== "undefined" && window.SSG_HydrationEngine) || SSG_HydrationEngine;
+        if (runHydrationEngine?.isHydratingCanvas(runRoot, runApp)) return;
+
+        if (runRoot !== targetRoot || hasWorkflowHudSourceChanged(runApp)) {
+            syncScopedHudStateIfNeeded(runApp);
+        }
+        if (readStoredHudOpen(runApp) !== true) {
+            hasAppliedInitialHudOpen = true;
+            return;
+        }
+        if (!hudContainer) {
+            if (!isHudEligible(runApp)) return;
+            hasAppliedInitialHudOpen = true;
+            updateHUDState(runApp);
+            if (!hudContainer) {
+                hasAppliedInitialHudOpen = false;
+                return;
+            }
+        }
+        hasAppliedInitialHudOpen = true;
+        if (!isHudVisible) {
+            applyHudVisibilityState(runApp, true, { persist: false });
+        }
+    };
+
+    if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(run);
+    } else {
+        queueMicrotask(run);
     }
 }
 
 export function toggleHUD(app, forceState = null) {
+    if (app) activeHudApp = app;
     if (!hudContainer) return;
 
-    isHudVisible = forceState !== null ? forceState : !isHudVisible;
-    hudContainer.style.display = isHudVisible ? "flex" : "none";
-
-    if (isHudVisible) {
-        renderHUDContent(app);
-    } else {
-        closeContextMenu();
+    if (hasWorkflowHudSourceChanged(app)) {
+        syncScopedHudStateIfNeeded(app);
     }
+
+    const nextOpen = forceState !== null ? Boolean(forceState) : !isHudVisible;
+    applyHudVisibilityState(app, nextOpen, { persist: true });
 }
 
 export function updateHUDState(app) {
+    if (app) activeHudApp = app;
+    const hydrationEngine = (typeof window !== "undefined" && window.SSG_HydrationEngine) || SSG_HydrationEngine;
+    if (app?.graph && hydrationEngine?.isHydratingCanvas(app.graph, app)) {
+        hydrationEngine.requestCoalescedRefresh(
+            app.graph,
+            { network: false, hud: true, dropdowns: false },
+            app
+        );
+        return;
+    }
+
     createHUDStyles();
+    syncActiveCanvasGlobals(app);
+    syncScopedHudStateIfNeeded(app);
 
-    const allNodes = app?.graph ? getAllGraphNodes(app.graph) : [];
-    const hasSSGNodes = allNodes.some(n => n && n.type && (n.type.startsWith("SSGSmart") || n.type.startsWith("SSG")));
+    const shouldShowHud = isHudEligible(app);
 
-    if (!hasSSGNodes) {
+    if (!shouldShowHud) {
+        stopMetricsPolling(metersState);
         if (hudToggleBtn) {
             hudToggleBtn.remove();
             hudToggleBtn = null;
@@ -2983,19 +2519,42 @@ export function updateHUDState(app) {
             hudContainer.remove();
             hudContainer = null;
         }
+        dispensaryDockEl = null;
+        dispensaryToggleBtnEl = null;
+        metersBarEl = null;
+        metersToggleBtnEl = null;
+        showIdsToggleBtnEl = null;
+        assistantToggleBtnEl = null;
+        metersState.meterCells = null;
         closeContextMenu();
-        closeDocsModal();
         isHudVisible = false;
+        hasAppliedInitialHudOpen = false;
         return;
     }
 
     if (!hudToggleBtn) {
         hudToggleBtn = document.createElement("button");
-        hudToggleBtn.className = "ssg-hud-toggle-btn";
-        hudToggleBtn.textContent = "SSG HUD";
-        hudToggleBtn.title = "Toggle SSG Command Deck (Alt + S)";
-        hudToggleBtn.onclick = () => toggleHUD(app);
+        hudToggleBtn.type = "button";
+        hudToggleBtn.className = `ssg-hud-toggle-btn${isHudVisible ? " is-open" : ""}`;
+        hudToggleBtn.setAttribute("aria-pressed", String(isHudVisible));
+        syncHudToggleTooltip(app);
+        hudToggleBtn.innerHTML = `
+            <span class="ssg-hud-toggle-led" aria-hidden="true"></span>
+            <svg class="ssg-hud-toggle-emblem" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="4.5"></circle>
+                <line x1="8" y1="1.2" x2="8" y2="3.4"></line>
+                <line x1="8" y1="12.6" x2="8" y2="14.8"></line>
+                <line x1="1.2" y1="8" x2="3.4" y2="8"></line>
+                <line x1="12.6" y1="8" x2="14.8" y2="8"></line>
+                <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"></circle>
+            </svg>
+            <span class="ssg-hud-toggle-label">SSG HUD</span>
+            <span class="ssg-hud-toggle-grip" aria-hidden="true">⋮⋮</span>
+        `;
         document.body.appendChild(hudToggleBtn);
+        makeToggleBadgeDraggable(hudToggleBtn, app);
+        applySavedToggleBadgePosition(hudToggleBtn);
+        fetchGlobalTogglePositionOnce();
     }
 
     if (!hudContainer) {
@@ -3005,41 +2564,88 @@ export function updateHUDState(app) {
 
         const header = document.createElement("div");
         header.className = "ssg-hud-header";
+        header.ondblclick = (e) => {
+            if (e.target.closest("input, button")) return;
+            hudContainer.style.left = "";
+            hudContainer.style.right = "";
+            hudContainer.style.top = "";
+            if (hudContainer.dataset) {
+                delete hudContainer.dataset.ssgAutoClamped;
+            }
+            resetHudPosition(app);
+            reclampHudAfterResize(hudContainer);
+        };
 
         const title = document.createElement("span");
         title.className = "ssg-hud-title";
-        title.textContent = cachedSuiteVersion ? `SSG COMMAND DECK v${cachedSuiteVersion}` : "SSG COMMAND DECK";
+        const v = getCachedSuiteVersion();
+        title.textContent = v ? `SSG COMMAND DECK v${v}` : "SSG COMMAND DECK";
 
         const headerActions = document.createElement("div");
         headerActions.className = "ssg-hud-header-actions";
 
+        const dispensaryToggleBtn = document.createElement("button");
+        dispensaryToggleBtn.type = "button";
+        dispensaryToggleBtn.className = `ssg-hud-icon-btn${isDispensaryVisible ? " active" : ""}`;
+        dispensaryToggleBtn.textContent = "D";
+        dispensaryToggleBtn.title = "Toggle Node Dispensary Dock";
+        dispensaryToggleBtn.setAttribute("aria-pressed", String(isDispensaryVisible));
+        dispensaryToggleBtn.onclick = (e) => {
+            e.stopPropagation();
+            saveDispensaryVisible(!isDispensaryVisible, app);
+            syncScopedHudToggleDom();
+            reclampHudAfterResize(hudContainer);
+        };
+        dispensaryToggleBtnEl = dispensaryToggleBtn;
+
+        const metersToggleBtn = document.createElement("button");
+        metersToggleBtn.type = "button";
+        metersToggleBtn.className = `ssg-hud-icon-btn${isMetersVisible ? " active" : ""}`;
+        metersToggleBtn.textContent = "%";
+        metersToggleBtn.title = "Toggle System Telemetry Meters";
+        metersToggleBtn.setAttribute("aria-pressed", String(isMetersVisible));
+        metersToggleBtn.onclick = (e) => {
+            e.stopPropagation();
+            saveMetersVisible(!isMetersVisible, app);
+            syncScopedHudToggleDom();
+            syncMetricsPolling(getMetersPollCtx());
+            reclampHudAfterResize(hudContainer);
+        };
+        metersToggleBtnEl = metersToggleBtn;
+
         const showIdsBtn = document.createElement("button");
-        showIdsBtn.className = `ssg-hud-icon-btn ${isShowNodeIdsEnabled ? "active" : ""}`;
+        showIdsBtn.type = "button";
+        showIdsBtn.className = `ssg-hud-icon-btn${isShowNodeIdsEnabled ? " active" : ""}`;
         showIdsBtn.innerHTML = "#";
         showIdsBtn.title = "Toggle Native Node IDs (#ID): Displays IDs across channels, receivers, and telemetry";
+        showIdsBtn.setAttribute("aria-pressed", String(isShowNodeIdsEnabled));
         showIdsBtn.onclick = (e) => {
             e.stopPropagation();
-            isShowNodeIdsEnabled = !isShowNodeIdsEnabled;
-            localStorage.setItem(STORAGE_KEY_SHOW_NODE_IDS, String(isShowNodeIdsEnabled));
-            showIdsBtn.className = `ssg-hud-icon-btn ${isShowNodeIdsEnabled ? "active" : ""}`;
+            saveShowNodeIds(!isShowNodeIdsEnabled, app);
+            syncScopedHudToggleDom();
             renderHUDContent(app);
         };
+        showIdsToggleBtnEl = showIdsBtn;
 
         const helpBtn = document.createElement("button");
+        helpBtn.type = "button";
         helpBtn.className = "ssg-hud-help-btn";
         helpBtn.innerHTML = "?";
         helpBtn.title = "Open Documentation & Manual Deck";
         helpBtn.onclick = (e) => {
             e.stopPropagation();
-            openDocsModal();
+            openDocsModal(updateHUDTitleDisplay);
         };
 
         const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
         closeBtn.className = "ssg-hud-close-btn";
         closeBtn.innerHTML = "&times;";
         closeBtn.title = "Close HUD";
         closeBtn.onclick = () => toggleHUD(app, false);
 
+        headerActions.appendChild(dispensaryToggleBtn);
+        headerActions.appendChild(metersToggleBtn);
         headerActions.appendChild(showIdsBtn);
         headerActions.appendChild(helpBtn);
         headerActions.appendChild(closeBtn);
@@ -3047,279 +2653,153 @@ export function updateHUDState(app) {
         header.appendChild(title);
         header.appendChild(headerActions);
 
-        const searchBox = document.createElement("div");
-        searchBox.className = "ssg-hud-search-container";
-
-        const searchInput = document.createElement("input");
-        searchInput.className = "ssg-hud-search-input";
-        searchInput.type = "text";
-        searchInput.placeholder = "Filter channels or nodes...";
-        searchInput.value = searchQuery;
-        searchInput.oninput = (e) => {
-            searchQuery = (e.target.value || "").trim();
-            renderHUDContent(app);
-        };
-        searchBox.appendChild(searchInput);
+        metersBarEl = buildMetersBar({ state: metersState, isMetersVisible });
 
         const body = document.createElement("div");
         body.className = "ssg-hud-body";
 
-        const dockWrapper = document.createElement("div");
-        dockWrapper.className = "ssg-hud-dock-wrapper";
-
-        const dockHeader = document.createElement("div");
-        dockHeader.className = "ssg-hud-dock-header";
-        dockHeader.textContent = "NODE DISPENSARY • CLICK TO DROP";
-        dockWrapper.appendChild(dockHeader);
-
-        const palette = document.createElement("div");
-        palette.className = "ssg-hud-palette";
-
-        const PALETTE_NODES = [
-            { label: "Pipe", type: "SSGSmartPipe" },
-            { label: "Satellite", type: "SSGSmartSatellite" },
-            { label: "Router", type: "SSGSmartRouter" },
-            { label: "Gate", type: "SSGSmartGate" },
-            { label: "Relay", type: "SSGSmartGateRelay" },
-            { label: "Return", type: "SSGSmartGateReturn" },
-            { label: "Socket", type: "SSGSmartSocket" },
-            { label: "Vault", type: "SSGSmartVault" },
-            { label: "Tag", type: "SSGSmartTag" }
-        ];
-
-        PALETTE_NODES.forEach(item => {
-            const chip = document.createElement("div");
-            chip.className = "ssg-hud-palette-chip";
-            chip.textContent = item.label;
-            chip.title = `Spawn ${item.label} to cursor`;
-            chip.onclick = (e) => {
-                e.stopPropagation();
-                spawnPaletteNode(item.type, app, e);
-            };
-            palette.appendChild(chip);
-        });
-
-        dockWrapper.appendChild(palette);
+        const crtTimer = buildCrtTimerBezel(
+            (freshMetrics) => {
+                if (freshMetrics && typeof freshMetrics === "object") {
+                    metersState.latestMetrics = freshMetrics;
+                    updateHudMetersDisplay(metersState.latestMetrics, metersState);
+                } else {
+                    fetchHudMetricsNow(metersState);
+                }
+            },
+            {
+                onToggleFeed: () => toggleMediaFeed(),
+                onOpenFeedSettings: () => openFeedSettingsModal()
+            }
+        );
+        const dispensary = buildDispensaryDock(app);
+        dispensary.classList.toggle("hidden", !isDispensaryVisible);
+        dispensaryDockEl = dispensary;
 
         hudContainer.appendChild(header);
-        hudContainer.appendChild(searchBox);
+        hudContainer.appendChild(metersBarEl);
         hudContainer.appendChild(body);
-        hudContainer.appendChild(dockWrapper);
+        hudContainer.appendChild(crtTimer);
+        hudContainer.appendChild(dispensary);
 
         document.body.appendChild(hudContainer);
         makeDraggable(hudContainer, header);
+        applySavedHudPosition(hudContainer);
 
-        if (!cachedSuiteVersion) {
+        if (!getCachedSuiteVersion()) {
             fetchSuiteMetadata().then(data => {
                 if (data?.version) updateHUDTitleDisplay();
             });
         }
     }
 
+    if (dispensaryDockEl) {
+        refreshDispensaryDock(dispensaryDockEl, app);
+    }
     if (isHudVisible) {
         renderHUDContent(app);
     }
+    syncAssistantToggleButton(app);
+    syncMasterResetCluster(getMasterResetCtx());
+    syncFeedButtonUI(app);
+    syncMetricsPolling(getMetersPollCtx());
+    scheduleInitialHudReopen(app);
 }
 
 window.SSG_updateHUDState = updateHUDState;
 
-function checkNodeMatchesHighlight(node) {
-    if (!node) return false;
-
-    if (node.type === "SSGSmartTag" || node.comfyClass === "SSGSmartTag") {
-        return isChannelHighlighted(`SSG_Tag_${node.id}`);
-    }
-
-    const chProp = node.properties?.channel_id || node.properties?.vault_id;
-    if (chProp && isChannelHighlighted(chProp)) {
-        return true;
-    }
-
-    if (node.type === "SSGSmartGate") {
-        const gChan = node.properties?.channel_id || node.widgets?.find(w => w.name === "channel_name")?.value?.trim();
-        if (gChan) {
-            const cleanBase = gChan.replace(/_(TX|RX)$/, "");
-            if (isChannelHighlighted(cleanBase) || isChannelHighlighted(`${cleanBase}_TX`) || isChannelHighlighted(`${cleanBase}_RX`)) {
-                return true;
-            }
-        }
-    }
-
-    if (node.type === "SSGSmartGateRelay" || node.type === "SSGSmartGateReturn") {
-        const bChan = node.properties?.bound_channel || node.widgets?.find(w => w.name === "channel")?.value;
-        if (bChan) {
-            const cleanBase = bChan.replace(/_(TX|RX)$/, "");
-            if (isChannelHighlighted(cleanBase) || isChannelHighlighted(`${cleanBase}_TX`) || isChannelHighlighted(`${cleanBase}_RX`)) {
-                return true;
-            }
-        }
-    }
-
-    if (node.type === "SSGSmartSatellite") {
-        const bChan = node.properties?.bound_channel || node.widgets?.find(w => w.name === "channel")?.value;
-        if (bChan && isChannelHighlighted(bChan)) {
-            return true;
-        }
-    }
-
-    const targetSockProp = node.properties?.target_socket || (node.type === "SSGSmartSocket" ? node.properties?.channel_id : null);
-    if (targetSockProp && isChannelHighlighted(targetSockProp)) {
-        return true;
-    }
-
-    return false;
-}
-
-function renderNetworkHalos(ctx, app) {
-    if (!app?.canvas) return;
-
-    const activeGraph = getActiveCanvasGraph(app);
-    if (!activeGraph) return;
-
-    const allNodes = activeGraph._nodes || [];
-    if (allNodes.length === 0) return;
-
-    const matchedNodes = [];
-
-    for (const node of allNodes) {
-        if (!node) continue;
-
-        try {
-            if (checkNodeMatchesHighlight(node)) {
-                matchedNodes.push({ node, isSubgraphContainer: false });
-                continue;
-            }
-
-            const sub = node.subgraph || node.inner_graph;
-            if (node.isSubgraph || sub) {
-                const innerNodes = sub ? (sub._nodes || sub.nodes || []) : [];
-                const hasInternalMatch = innerNodes.some(inNode => inNode && checkNodeMatchesHighlight(inNode));
-                if (hasInternalMatch) {
-                    matchedNodes.push({ node, isSubgraphContainer: true });
-                }
-            }
-        } catch (err) {
-            continue;
-        }
-    }
-
-    if (matchedNodes.length === 0) return;
-
-    ctx.save();
-    const time = performance.now() * 0.003;
-    const pulseAlpha = 0.55 + (Math.sin(time) * 0.25);
-
-    ctx.strokeStyle = HUD_COLOR_CYAN;
-    ctx.shadowColor = HUD_COLOR_CYAN;
-    ctx.shadowBlur = 14;
-    ctx.lineWidth = 3;
-
-    matchedNodes.forEach(({ node, isSubgraphContainer }) => {
-        let x, y, w, h;
-
-        if (typeof node.getBounding === "function") {
-            const b = node.getBounding();
-            x = b[0];
-            y = b[1];
-            w = b[2];
-            h = b[3];
-        } else {
-            const titleHeight = (node.flags?.collapsed || !node.title_mode || node.title_mode === LiteGraph.NORMAL_TITLE)
-                ? (LiteGraph.NODE_TITLE_HEIGHT || 30)
-                : 0;
-            x = node.pos[0];
-            y = node.pos[1] - titleHeight;
-            w = node.size[0];
-            h = node.flags?.collapsed ? titleHeight : (node.size[1] + titleHeight);
-        }
-
-        ctx.globalAlpha = pulseAlpha;
-
-        if (isSubgraphContainer) {
-            ctx.setLineDash([6, 4]);
-        } else {
-            ctx.setLineDash([]);
-        }
-
-        ctx.beginPath();
-        ctx.roundRect(x - 4, y - 4, w + 8, h + 8, [8]);
-        ctx.stroke();
-
-        ctx.setLineDash([]);
-
-        ctx.globalAlpha = 0.95;
-        const cornerLen = Math.min(18, w * 0.2);
-
-        // Top-Left
-        ctx.beginPath();
-        ctx.moveTo(x - 4, y - 4 + cornerLen);
-        ctx.lineTo(x - 4, y - 4);
-        ctx.lineTo(x - 4 + cornerLen, y - 4);
-        ctx.stroke();
-
-        // Top-Right
-        ctx.beginPath();
-        ctx.moveTo(x + w + 4 - cornerLen, y - 4);
-        ctx.lineTo(x + w + 4, y - 4);
-        ctx.lineTo(x + w + 4, y - 4 + cornerLen);
-        ctx.stroke();
-
-        // Bottom-Left
-        ctx.beginPath();
-        ctx.moveTo(x - 4, y + h + 4 - cornerLen);
-        ctx.lineTo(x - 4, y + h + 4);
-        ctx.lineTo(x - 4 + cornerLen, y + h + 4);
-        ctx.stroke();
-
-        // Bottom-Right
-        ctx.beginPath();
-        ctx.moveTo(x + w + 4 - cornerLen, y + h + 4);
-        ctx.lineTo(x + w + 4, y + h + 4);
-        ctx.lineTo(x + w + 4, y + h + 4 - cornerLen);
-        ctx.stroke();
-
-        if (isSubgraphContainer) {
-            ctx.font = "bold 9px monospace";
-            ctx.fillStyle = HUD_COLOR_CYAN;
-            ctx.textAlign = "right";
-            ctx.textBaseline = "bottom";
-            ctx.fillText("⚡ [SUBGRAPH LINK]", x + w - 2, y - 8);
-        }
-    });
-
-    ctx.restore();
-}
-
-function installCanvasHaloRenderer(app) {
-    if (typeof LiteGraph !== "undefined" && LiteGraph.LGraphCanvas) {
-        const origProtoDraw = LiteGraph.LGraphCanvas.prototype.onDrawForeground;
-        LiteGraph.LGraphCanvas.prototype.onDrawForeground = function (ctx, visibleNodes) {
-            if (origProtoDraw) origProtoDraw.apply(this, arguments);
-            renderNetworkHalos(ctx, app);
-        };
-    }
-
-    if (app?.canvas) {
-        const origCanvasDraw = app.canvas.onDrawForeground;
-        app.canvas.onDrawForeground = function (ctx, visibleNodes) {
-            if (origCanvasDraw) origCanvasDraw.apply(this, arguments);
-            renderNetworkHalos(ctx, app);
-        };
-    }
-}
-
 export function initSmartHUD(app) {
+    activeHudApp = app;
+    if (typeof window !== "undefined") {
+        window.SSG_HydrationEngine = SSG_HydrationEngine;
+    }
+    registerHudComfySettings(app);
+    syncScopedHudStateIfNeeded(app, { forceReload: true });
+
     window.addEventListener("keydown", (e) => {
-        if (e.altKey && (e.key === "s" || e.key === "S")) {
-            e.preventDefault();
+        if (isPack2ModulesInstalled() && !masterResetState.masterResetConfirmOverlayEl) {
+            if (isMasterResetChordHeld(e)) {
+                syncMasterResetCluster(getMasterResetCtx());
+                setMasterResetArmed(true, getMasterResetCtx());
+            } else if (masterResetState.isMasterResetArmed) {
+                setMasterResetArmed(false, getMasterResetCtx());
+            }
+        }
+        if (matchesHudShortcut(e, getHudShortcut(app))) {
             const allNodes = app?.graph ? getAllGraphNodes(app.graph) : [];
             const hasSSGNodes = allNodes.some(n => n && n.type && (n.type.startsWith("SSGSmart") || n.type.startsWith("SSG")));
-            if (hasSSGNodes) {
+            if (hasSSGNodes || getAlwaysShowHud(app)) {
+                e.preventDefault();
+                if (!hudContainer) {
+                    updateHUDState(app);
+                }
                 toggleHUD(app);
             }
         }
     });
 
+    window.addEventListener("keyup", (e) => {
+        if (!isMasterResetChordHeld(e) || !isPack2ModulesInstalled()) {
+            setMasterResetArmed(false, getMasterResetCtx());
+        }
+    });
+
+    window.addEventListener("blur", () => {
+        setMasterResetArmed(false, getMasterResetCtx());
+    });
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+            setMasterResetArmed(false, getMasterResetCtx());
+        }
+        syncMetricsPolling(getMetersPollCtx());
+    });
+
+    window.addEventListener("ssg:modules_ready", () => {
+        syncAssistantToggleButton(app);
+        syncMasterResetCluster(getMasterResetCtx());
+        if (dispensaryDockEl) {
+            refreshDispensaryDock(dispensaryDockEl, app);
+        }
+    });
+
+    window.addEventListener("ssg:brb_unlocked", () => {
+        if (dispensaryDockEl) {
+            refreshDispensaryDock(dispensaryDockEl, app);
+        }
+    });
+
+    window.addEventListener("ssg:assistant_state_changed", () => {
+        syncAssistantToggleButton(app);
+    });
+
+    window.addEventListener("ssg:canvas_switched", () => {
+        syncScopedHudStateIfNeeded(app, { forceReload: true });
+        updateHUDState(app);
+        installCanvasHaloRenderer(app);
+        syncHaloPulseLoop(app);
+    });
+
+    window.addEventListener("resize", () => {
+        if (hudToggleBtn && cachedTogglePosition) {
+            applySavedToggleBadgePosition(hudToggleBtn);
+        }
+        if (hudContainer && isHudVisible) {
+            applySavedHudPosition(hudContainer);
+            reclampHudAfterResize(hudContainer);
+        }
+    });
+
     installCanvasHaloRenderer(app);
+    initCrtExecutionTelemetry(app, api);
+    initMediaFeed(app, api, {
+        enabled: getEnableFeed(app),
+        onStateChange: () => syncFeedButtonUI(app)
+    });
+    fetchGlobalTogglePositionOnce();
     fetchSuiteMetadata();
+    if (getAlwaysShowHud(app)) {
+        updateHUDState(app);
+    }
+    scheduleInitialHudReopen(app);
 }

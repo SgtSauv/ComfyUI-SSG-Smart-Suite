@@ -12,8 +12,15 @@ import { setupSmartGate, setupSmartGateRelay, setupSmartGateReturn } from "./ssg
 import { setupSmartRouter } from "./ssg_smart_router.js";
 import { setupSmartVault } from "./ssg_smart_vault.js";
 import { setupSmartSocket } from "./ssg_smart_socket.js";
-import { forceNetworkUpdate, isChannelBypassed } from "./ssg_core_utils.js";
+import {
+    forceNetworkUpdate,
+    isChannelBypassed,
+    getCanvasIdForGraph,
+    isNodeOnActiveCanvas,
+    syncActiveCanvasGlobals
+} from "./ssg_core_utils.js";
 import { initSmartHUD, updateHUDState } from "./ssg_smart_hud.js";
+import { SSG_HydrationEngine } from "./engines/ssg_hydration_engine.js";
 
 const NODE_CONSTRUCTORS = {
     "SSGSmartTag": setupSmartTag,
@@ -97,6 +104,106 @@ function extractChannelName(candidateNode, graphNode) {
 
 window.SSG_forceNetworkUpdate = forceNetworkUpdate;
 
+let _lastObservedGraphRef = null;
+let _lastObservedCanvasId = null;
+let _lastObservedConfigureSeq = 0;
+
+function attachGraphLifecycleHooks(graph, activeApp) {
+    if (!graph || graph._ssgCanvasHooksAttached) return;
+    graph._ssgCanvasHooksAttached = true;
+
+    const origConfigure = graph.configure;
+    if (typeof origConfigure === "function" && !graph._ssgConfigureWrapped) {
+        graph._ssgConfigureWrapped = true;
+        graph.configure = function() {
+            SSG_HydrationEngine.beginGraphHydration(this, activeApp);
+            try {
+                return origConfigure.apply(this, arguments);
+            } finally {
+                this._ssgConfigureSeq = (this._ssgConfigureSeq || 0) + 1;
+            }
+        };
+    }
+
+    const origClear = graph.clear;
+    if (typeof origClear === "function" && !graph._ssgClearWrapped) {
+        graph._ssgClearWrapped = true;
+        graph.clear = function() {
+            try {
+                return origClear.apply(this, arguments);
+            } finally {
+                this._ssgConfigureSeq = (this._ssgConfigureSeq || 0) + 1;
+                if (activeApp?.graph === this) {
+                    SSG_HydrationEngine.requestCoalescedRefresh(
+                        this,
+                        { network: true, hud: true, dropdowns: false },
+                        activeApp
+                    );
+                }
+            }
+        };
+    }
+
+    const origOnNodeAdded = graph.onNodeAdded;
+    graph.onNodeAdded = function(node) {
+        if (origOnNodeAdded) origOnNodeAdded.apply(this, arguments);
+
+        if (node?.type && node.type.startsWith("SSG")) {
+            SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                activeApp
+            );
+        }
+    };
+
+    const origOnNodeRemoved = graph.onNodeRemoved;
+    graph.onNodeRemoved = function(node) {
+        const hostGraph = this;
+        if (origOnNodeRemoved) origOnNodeRemoved.apply(this, arguments);
+
+        if (node?.type && node.type.startsWith("SSG")) {
+            SSG_HydrationEngine.requestCoalescedRefresh(
+                hostGraph,
+                { network: true, hud: true, dropdowns: true },
+                activeApp
+            );
+        }
+    };
+}
+
+function handleActiveCanvasRefresh(activeApp, forceDispatch = false) {
+    const targetApp = activeApp || app;
+    if (!targetApp?.graph) return;
+
+    attachGraphLifecycleHooks(targetApp.graph, targetApp);
+    const prevCanvasId = _lastObservedCanvasId;
+    const prevGraphRef = _lastObservedGraphRef;
+    const prevConfigureSeq = _lastObservedConfigureSeq;
+    const currentConfigureSeq = targetApp.graph._ssgConfigureSeq || 0;
+    const state = syncActiveCanvasGlobals(targetApp);
+    _lastObservedGraphRef = targetApp.graph;
+    _lastObservedCanvasId = state.canvasId;
+    _lastObservedConfigureSeq = currentConfigureSeq;
+
+    SSG_HydrationEngine.flushGraphHydration(targetApp.graph, targetApp);
+
+    if (
+        forceDispatch ||
+        prevCanvasId !== state.canvasId ||
+        prevGraphRef !== targetApp.graph ||
+        prevConfigureSeq !== currentConfigureSeq
+    ) {
+        window.dispatchEvent(new CustomEvent("ssg:canvas_switched", {
+            detail: {
+                canvas_id: state.canvasId,
+                previous_canvas_id: prevCanvasId,
+                graph: targetApp.graph
+            }
+        }));
+    }
+}
+
 app.registerExtension({
     name: "SSG.SmartSuite.V4",
 
@@ -104,56 +211,103 @@ app.registerExtension({
         const activeApp = appInstance || app;
         initSmartHUD(activeApp);
 
-        const origOnNodeAdded = activeApp.graph.onNodeAdded;
-        activeApp.graph.onNodeAdded = function(node) {
-            if (origOnNodeAdded) origOnNodeAdded.apply(this, arguments);
+        if (activeApp.graph) {
+            attachGraphLifecycleHooks(activeApp.graph, activeApp);
+            const initState = syncActiveCanvasGlobals(activeApp);
+            _lastObservedGraphRef = activeApp.graph;
+            _lastObservedCanvasId = initState.canvasId;
+            _lastObservedConfigureSeq = activeApp.graph._ssgConfigureSeq || 0;
+        }
 
-            if (node.type && node.type.startsWith("SSG")) {
-                setTimeout(() => {
-                    if (typeof window.SSG_forceNetworkUpdate === "function") {
-                        window.SSG_forceNetworkUpdate(activeApp);
-                    }
-                    updateHUDState(activeApp);
-                }, 100);
+        // Hook LGraphCanvas.setGraph to detect multi-tab workflow switches immediately
+        const wrapSetGraph = (origFn, onlyActiveCanvas) => function(graph) {
+            const shouldHandle = !onlyActiveCanvas || this === activeApp.canvas;
+            const isOuter = shouldHandle && !this._ssgInSetGraph;
+            if (isOuter) {
+                this._ssgInSetGraph = true;
+                if (graph) {
+                    attachGraphLifecycleHooks(graph, activeApp);
+                    SSG_HydrationEngine.beginGraphHydration(graph, activeApp);
+                }
+            }
+            try {
+                const res = origFn.apply(this, arguments);
+                if (isOuter) {
+                    queueMicrotask(() => {
+                        if (activeApp.graph && (
+                            SSG_HydrationEngine.isHydratingCanvas(activeApp.graph, activeApp) ||
+                            activeApp.graph !== _lastObservedGraphRef ||
+                            (activeApp.graph._ssgConfigureSeq || 0) !== _lastObservedConfigureSeq
+                        )) {
+                            handleActiveCanvasRefresh(activeApp, false);
+                        }
+                    });
+                }
+                return res;
+            } finally {
+                if (isOuter) {
+                    this._ssgInSetGraph = false;
+                }
             }
         };
 
-        const origOnNodeRemoved = activeApp.graph.onNodeRemoved;
-        activeApp.graph.onNodeRemoved = function(node) {
-            if (origOnNodeRemoved) origOnNodeRemoved.apply(this, arguments);
+        const canvasProto = (typeof LiteGraph !== "undefined" && LiteGraph.LGraphCanvas?.prototype)
+            ? LiteGraph.LGraphCanvas.prototype
+            : null;
+        const canWrapProto = Boolean(canvasProto && typeof canvasProto.setGraph === "function");
 
-            if (node.type && node.type.startsWith("SSG")) {
-                setTimeout(() => {
-                    if (typeof window.SSG_forceNetworkUpdate === "function") {
-                        window.SSG_forceNetworkUpdate(activeApp);
-                    }
-                    updateHUDState(activeApp);
-                }, 100);
-            }
-        };
+        if (canWrapProto && !canvasProto._ssgSetGraphWrapped) {
+            canvasProto._ssgSetGraphWrapped = true;
+            const origProtoSetGraph = canvasProto.setGraph;
+            canvasProto.setGraph = wrapSetGraph(origProtoSetGraph, true);
+        }
+
+        if (
+            activeApp.canvas &&
+            typeof activeApp.canvas.setGraph === "function" &&
+            !activeApp.canvas._ssgSetGraphWrapped &&
+            (!canWrapProto || activeApp.canvas.setGraph !== canvasProto.setGraph)
+        ) {
+            activeApp.canvas._ssgSetGraphWrapped = true;
+            const origSetGraph = activeApp.canvas.setGraph;
+            activeApp.canvas.setGraph = wrapSetGraph(origSetGraph, false);
+        }
 
         const origLoadGraphData = activeApp.loadGraphData;
         if (origLoadGraphData) {
             activeApp.loadGraphData = async function() {
+                if (activeApp.graph) {
+                    attachGraphLifecycleHooks(activeApp.graph, activeApp);
+                    SSG_HydrationEngine.beginGraphHydration(activeApp.graph, activeApp);
+                }
                 const res = await origLoadGraphData.apply(this, arguments);
-                setTimeout(() => {
-                    if (typeof window.SSG_forceNetworkUpdate === "function") {
-                        window.SSG_forceNetworkUpdate(activeApp);
+                if (activeApp.graph) {
+                    attachGraphLifecycleHooks(activeApp.graph, activeApp);
+                    if (
+                        SSG_HydrationEngine.isHydratingCanvas(activeApp.graph, activeApp) ||
+                        activeApp.graph !== _lastObservedGraphRef ||
+                        (activeApp.graph._ssgConfigureSeq || 0) !== _lastObservedConfigureSeq
+                    ) {
+                        handleActiveCanvasRefresh(activeApp, true);
                     }
-                    updateHUDState(activeApp);
-                }, 150);
+                }
                 return res;
             };
         }
     },
 
+    beforeConfigureGraph(graphData, missingNodeTypes) {
+        const targetGraph =
+            graphData && typeof graphData.configure === "function"
+                ? graphData
+                : app.graph;
+        if (targetGraph) {
+            attachGraphLifecycleHooks(targetGraph, app);
+        }
+    },
+
     afterConfigureGraph() {
-        setTimeout(() => {
-            if (typeof window.SSG_forceNetworkUpdate === "function") {
-                window.SSG_forceNetworkUpdate(app);
-            }
-            updateHUDState(app);
-        }, 100);
+        handleActiveCanvasRefresh(app, true);
     },
 
     async beforeRegisterNodeDef(nodeType, nodeData, appInstance) {

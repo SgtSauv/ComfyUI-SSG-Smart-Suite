@@ -17,48 +17,15 @@ import {
     syncIncomingProperties,
     forceNetworkUpdate,
     updateNodeBounds,
-    isFrontendVersionAtLeast
+    getGraphLink
 } from "./ssg_core_utils.js";
 import { createSSGDOMBanner, SSG_COLOR_NOMINAL } from "./ssg_dom_banner.js";
-
-function getGraphLink(app, node, linkId) {
-    if (linkId == null) return null;
-    const strId = String(linkId);
-
-    if (node?.graph?.links) {
-        const localLinks = node.graph.links;
-        if (Array.isArray(localLinks)) {
-            const found = localLinks.find(l => l && String(l.id) === strId);
-            if (found) return found;
-        } else if (typeof localLinks === "object") {
-            if (localLinks[linkId]) return localLinks[linkId];
-            for (const k in localLinks) {
-                if (localLinks[k] && String(localLinks[k].id) === strId) return localLinks[k];
-            }
-        }
-    }
-
-    if (app?.graph?.links) {
-        const rootLinks = app.graph.links;
-        if (Array.isArray(rootLinks)) {
-            const found = rootLinks.find(l => l && String(l.id) === strId);
-            if (found) return found;
-        } else if (typeof rootLinks === "object") {
-            if (rootLinks[linkId]) return rootLinks[linkId];
-            for (const k in rootLinks) {
-                if (rootLinks[k] && String(rootLinks[k].id) === strId) return rootLinks[k];
-            }
-        }
-    }
-
-    return null;
-}
 
 function refreshChannelDropdown(node, app) {
     const channelWidget = node.widgets?.find(w => w.name === "channel");
     if (!channelWidget) return;
 
-    const activeChannels = scanActiveBroadcasters(app).filter(
+    const activeChannels = scanActiveBroadcasters(app, node?.graph || null).filter(
         c => !c.endsWith("_RX") && !c.endsWith("_TX")
     );
 
@@ -118,19 +85,11 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
         node._isSpawned = !isPruned;
 
         const actionButton = node.widgets?.find(
-            w => w.name === "[ Spawn Tracks ]" || w.name === "[ Prune Unused ]" || w.name === "[ Spawn / Prune ]"
+            w => w.name === "ssg_satellite_action" || w.label === "[ Spawn Tracks ]" || w.label === "[ Prune Unused ]"
         );
 
         if (actionButton) {
-            const supportsDynamicButton = isFrontendVersionAtLeast("1.53.6", app);
-            if (supportsDynamicButton) {
-                const nextLabel = node._isSpawned ? "[ Prune Unused ]" : "[ Spawn Tracks ]";
-                actionButton.name = nextLabel;
-                actionButton.label = nextLabel;
-            } else {
-                actionButton.name = "[ Spawn / Prune ]";
-                actionButton.label = "[ Spawn / Prune ]";
-            }
+            actionButton.label = node._isSpawned ? "[ Prune Unused ]" : "[ Spawn Tracks ]";
             actionButton.triggerDraw?.();
         }
 
@@ -176,6 +135,14 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
         const currentWidth = Math.max(SSG_DEFAULT_WIDTH, node.size ? node.size[0] : SSG_DEFAULT_WIDTH);
         const targetHeight = Math.max(80, (node.outputs ? node.outputs.length * 20 : 0) + 95);
         updateNodeBounds(node, currentWidth, targetHeight);
+
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        }
     };
 
     const origOnNodeCreated = nodeType.prototype.onNodeCreated;
@@ -214,8 +181,8 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
         node.updateSatelliteBannerState = function () {
             const chW = node.widgets?.find(w => w.name === "channel");
             const targetChan = chW?.value || node.properties?.bound_channel || "Available";
-            const record = getChannelRecord(targetChan);
-            const isBypassed = isChannelBypassed(targetChan);
+            const record = getChannelRecord(targetChan, node);
+            const isBypassed = isChannelBypassed(targetChan, node);
 
             let displayText = `CH: ${targetChan}`;
             let bannerColor = SSG_COLOR_NOMINAL;
@@ -300,7 +267,7 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
                     return false;
                 }
 
-                const record = getChannelRecord(targetChannel);
+                const record = getChannelRecord(targetChannel, node);
                 if (!record || !record.tracks || record.tracks.length === 0) {
                     return false;
                 }
@@ -329,7 +296,7 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
                     if (savedLinks) {
                         newSlot.links = savedLinks;
                         savedLinks.forEach(linkId => {
-                            const graphLink = getGraphLink(app, node, linkId);
+                            const graphLink = getGraphLink(node?.graph, linkId, app?.graph);
                             if (graphLink) {
                                 graphLink.origin_slot = idx;
                             }
@@ -371,7 +338,7 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
                         node.removeOutput(i);
                     } else {
                         links.forEach(linkId => {
-                            const graphLink = getGraphLink(app, node, linkId);
+                            const graphLink = getGraphLink(node?.graph, linkId, app?.graph);
                             if (graphLink) {
                                 graphLink.origin_slot = i;
                             }
@@ -384,7 +351,7 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
                     if (out.links && out.links.length > 0) {
                         hasWiredLink = true;
                         out.links.forEach(linkId => {
-                            const graphLink = getGraphLink(app, node, linkId);
+                            const graphLink = getGraphLink(node?.graph, linkId, app?.graph);
                             if (graphLink) {
                                 graphLink.origin_slot = idx;
                             }
@@ -409,13 +376,11 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
             }
         }
 
-        const supportsDynamicButton = isFrontendVersionAtLeast("1.53.6", app);
-        const dynamicLabel = node._isSpawned ? "[ Prune Unused ]" : "[ Spawn Tracks ]";
-        const initialButtonLabel = supportsDynamicButton ? dynamicLabel : "[ Spawn / Prune ]";
+        const initialButtonLabel = node._isSpawned ? "[ Prune Unused ]" : "[ Spawn Tracks ]";
 
         const actionButton = {
             type: "button",
-            name: initialButtonLabel,
+            name: "ssg_satellite_action",
             label: initialButtonLabel,
             value: null,
             callback: () => {
@@ -427,14 +392,7 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
                     mutated = pruneUnwiredTracks();
                 }
 
-                if (supportsDynamicButton) {
-                    const nextLabel = node._isSpawned ? "[ Prune Unused ]" : "[ Spawn Tracks ]";
-                    actionButton.name = nextLabel;
-                    actionButton.label = nextLabel;
-                } else {
-                    actionButton.name = "[ Spawn / Prune ]";
-                    actionButton.label = "[ Spawn / Prune ]";
-                }
+                actionButton.label = node._isSpawned ? "[ Prune Unused ]" : "[ Spawn Tracks ]";
 
                 if (typeof node.onWidgetChanged === "function") {
                     node.onWidgetChanged(actionButton.name, actionButton.value, null, actionButton);
@@ -518,7 +476,7 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
 
             refreshChannelDropdown(node, app);
             const targetChannel = channelWidget?.value;
-            const record = getChannelRecord(targetChannel);
+            const record = getChannelRecord(targetChannel, node);
             const boundChan = node.properties?.bound_channel || node._ssgBoundChannel || "";
 
             if (!record && targetChannel !== "Available" && targetChannel !== "Unavailable" && targetChannel !== "Default") {
@@ -551,13 +509,7 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
                 node._ssgTrackMismatch = mismatch;
 
                 if (mismatch && !node._isSpawned) {
-                    if (supportsDynamicButton) {
-                        actionButton.name = "[ Spawn Tracks ]";
-                        actionButton.label = "[ Spawn Tracks ]";
-                    } else {
-                        actionButton.name = "[ Spawn / Prune ]";
-                        actionButton.label = "[ Spawn / Prune ]";
-                    }
+                    actionButton.label = "[ Spawn Tracks ]";
                     actionButton.triggerDraw?.();
                 }
             }
@@ -586,10 +538,13 @@ export function setupSmartSatellite(nodeType, nodeData, app) {
         node.updateSatelliteBannerState();
         const nodeWidth = Math.max(SSG_DEFAULT_WIDTH, node.size ? node.size[0] : SSG_DEFAULT_WIDTH);
         updateNodeBounds(node, nodeWidth, 100);
-    };
 
-    const origOnDrawForeground = nodeType.prototype.onDrawForeground;
-    nodeType.prototype.onDrawForeground = function (ctx) {
-        if (origOnDrawForeground) origOnDrawForeground.apply(this, arguments);
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        }
     };
 }

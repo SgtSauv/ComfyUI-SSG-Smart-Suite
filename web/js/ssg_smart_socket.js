@@ -2,8 +2,8 @@
 // SSG CUSTOM NODE ECOSYSTEM (V4 ARCHITECTURE)
 // Module: SSG Smart Socket (Dynamic In-Line Transceiver & Pin Morpher)
 // File: /web/js/ssg_smart_socket.js
-// Status: Complete Hardware Gating, Universal Subgraph Scope Arbitration,
-//         Zero-Race Latch, & Cross-Boundary Module Pairing
+// Status: Bus Master SSOT, B0 Parking Lane Arbitration,
+//         Universal Subgraph Scope & Cross-Boundary Module Pairing
 // ==========================================================================
 
 import { app } from "../../../scripts/app.js";
@@ -15,21 +15,31 @@ import {
     syncIncomingProperties,
     forceNetworkUpdate,
     isChannelBypassed,
-    getAllGraphNodes,
-    updateNodeBounds
+    updateNodeBounds,
+    resolveRootGraph,
+    getGraphLink,
+    getCanvasIdForNode,
+    getCanvasStateForNode,
+    isNodeOnActiveCanvas
 } from "./ssg_core_utils.js";
 import { createSSGDOMBanner, SSG_COLOR_NOMINAL } from "./ssg_dom_banner.js";
 
+// Initialize 6-channel architecture: Channel 0 is isolated parking, 1-5 active lanes
 if (!window.SSG_BUS) {
     window.SSG_BUS = {
-        channels: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {} }
+        channels: { 0: {}, 1: {}, 2: {}, 3: {}, 4: {}, 5: {} }
     };
+} else if (!window.SSG_BUS.channels) {
+    window.SSG_BUS.channels = { 0: {}, 1: {}, 2: {}, 3: {}, 4: {}, 5: {} };
+} else if (window.SSG_BUS.channels[0] === undefined) {
+    window.SSG_BUS.channels[0] = {};
 }
 
 // ── UNIVERSAL RECURSIVE GRAPH RESOLUTION (SUBGRAPH TRANSPARENCY) ──
 function getUniversalGraphNodes(appInstance, fallbackNode = null) {
-    const rootGraph = appInstance?.graph || fallbackNode?.graph;
-    if (!rootGraph) return [];
+    const baseGraph = fallbackNode?.graph || appInstance?.graph;
+    const topGraph = resolveRootGraph(baseGraph);
+    if (!topGraph) return [];
 
     const nodes = [];
     const visited = new Set();
@@ -47,47 +57,29 @@ function getUniversalGraphNodes(appInstance, fallbackNode = null) {
         }
     }
 
-    // Always start collection from the top-most root graph ancestor
-    let topGraph = rootGraph;
-    while (topGraph?._subgraph_node?.graph) {
-        topGraph = topGraph._subgraph_node.graph;
-    }
-
     collect(topGraph);
     return nodes;
 }
 
-function getGraphLink(app, node, linkId) {
-    if (linkId == null) return null;
-    const strId = String(linkId);
-
-    if (node?.graph?.links) {
-        const localLinks = node.graph.links;
-        if (Array.isArray(localLinks)) {
-            const found = localLinks.find(l => l && String(l.id) === strId);
-            if (found) return found;
-        } else if (typeof localLinks === "object") {
-            if (localLinks[linkId]) return localLinks[linkId];
-            for (const k in localLinks) {
-                if (localLinks[k] && String(localLinks[k].id) === strId) return localLinks[k];
-            }
-        }
+function getInputLinkId(node, slotIdx, inputObj) {
+    if (node && node.graph && typeof node.getInputLink === "function") {
+        const linkObj = node.getInputLink(slotIdx);
+        return linkObj ? linkObj.id : null;
     }
+    return inputObj ? inputObj.link : null;
+}
 
-    if (app?.graph?.links) {
-        const rootLinks = app.graph.links;
-        if (Array.isArray(rootLinks)) {
-            const found = rootLinks.find(l => l && String(l.id) === strId);
-            if (found) return found;
-        } else if (typeof rootLinks === "object") {
-            if (rootLinks[linkId]) return rootLinks[linkId];
-            for (const k in rootLinks) {
-                if (rootLinks[k] && String(rootLinks[k].id) === strId) return rootLinks[k];
-            }
-        }
+function getOutputLinkIds(node, slotIdx, outputObj) {
+    if (node && node.graph && typeof node.getOutputLinks === "function") {
+        const links = node.getOutputLinks(slotIdx);
+        return Array.isArray(links)
+            ? links.map(l => (l && typeof l === "object" ? l.id : l)).filter(id => id != null)
+            : [];
     }
-
-    return null;
+    if (node && node.graph && typeof node.isOutputConnected === "function" && !node.isOutputConnected(slotIdx)) {
+        return [];
+    }
+    return Array.isArray(outputObj?.links) ? outputObj.links : [];
 }
 
 function getNextSequentialSocketName(app, currentNode) {
@@ -115,21 +107,7 @@ export function isTransceiverModule(moduleId) {
     if (!moduleId || moduleId === "Select Module..." || moduleId === "No Modules Found") {
         return false;
     }
-
-    const schema = window.SSG_ModuleRegistry ? window.SSG_ModuleRegistry[moduleId] : null;
-    if (schema && schema.is_bus_transceiver !== undefined) {
-        return !!schema.is_bus_transceiver;
-    }
-
-    const clean = moduleId.toLowerCase().replace(/^ssg_module_/, "").replace(/^ssg_/, "");
-    const KNOWN_TRANSCEIVERS = [
-        "model_loader", "modelloader",
-        "lora_loader", "loraloader",
-        "prompt_encoder", "promptencoder",
-        "sampler", "smartsampler"
-    ];
-
-    return KNOWN_TRANSCEIVERS.some(k => clean.includes(k));
+    return true;
 }
 
 export function isNodeInstanceOfModule(node, moduleId) {
@@ -174,7 +152,8 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             clonedNode.properties.socket_manifest = "";
             clonedNode.properties.bus_lane = 1;
             clonedNode.properties.bus_role = "ACTIVE";
-            clonedNode.properties.router_partner_id = null;
+            clonedNode._cachedBusLane = 1;
+            clonedNode._isDormant = false;
             clonedNode._isInGateLoop = false;
             clonedNode._isMorphingTopology = false;
 
@@ -202,23 +181,30 @@ export function setupSmartSocket(nodeType, nodeData, app) {
 
             updateNodeBounds(clonedNode, SSG_DEFAULT_WIDTH, 120);
 
-            if (window.SSG_SocketRegistry) {
-                window.SSG_SocketRegistry[nextChannelId] = {
+            const clonedSockReg = getCanvasStateForNode(clonedNode, app).socketRegistry;
+            if (clonedSockReg) {
+                clonedSockReg[nextChannelId] = {
                     node: clonedNode,
                     module_id: null,
                     channel_id: nextChannelId,
                     bus_lane: 1,
                     bus_role: "ACTIVE",
-                    router_partner_id: null,
+                    is_dormant: false,
                     is_transceiver: false
                 };
             }
 
             clonedNode._isCloning = false;
 
-            setTimeout(() => {
+            if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+                window.SSG_HydrationEngine.requestCoalescedRefresh(
+                    clonedNode,
+                    { network: true, hud: true, dropdowns: true },
+                    app
+                );
+            } else if (isNodeOnActiveCanvas(clonedNode, app)) {
                 forceNetworkUpdate(app);
-            }, 80);
+            }
         }
         return clonedNode;
     };
@@ -237,8 +223,14 @@ export function setupSmartSocket(nodeType, nodeData, app) {
         if (node.properties.bus_lane === undefined) {
             node.properties.bus_lane = 1;
         }
+        if (node._cachedBusLane === undefined) {
+            node._cachedBusLane = node.properties.bus_lane === 0 ? 1 : node.properties.bus_lane;
+        }
+        if (node._isDormant === undefined) {
+            node._isDormant = (node.properties.bus_lane === 0);
+        }
         if (!node.properties.bus_role) {
-            node.properties.bus_role = "ACTIVE";
+            node.properties.bus_role = node._isDormant ? "PARKED" : "ACTIVE";
         }
 
         const manifestVal = node.properties.socket_manifest;
@@ -258,14 +250,14 @@ export function setupSmartSocket(nodeType, nodeData, app) {
         }
 
         if (node.properties.channel_id) {
-            window.SSG_SocketRegistry = window.SSG_SocketRegistry || {};
-            window.SSG_SocketRegistry[node.properties.channel_id] = {
+            const nodeSockReg = getCanvasStateForNode(node, app).socketRegistry;
+            nodeSockReg[node.properties.channel_id] = {
                 node: node,
                 module_id: node.properties.module_id || null,
                 channel_id: node.properties.channel_id,
-                bus_lane: node.properties.bus_lane || 1,
-                bus_role: node.properties.bus_role || "ACTIVE",
-                router_partner_id: node.properties.router_partner_id || null,
+                bus_lane: node.properties.bus_lane,
+                bus_role: node.properties.bus_role,
+                is_dormant: !!node._isDormant,
                 is_transceiver: isTransceiverModule(node.properties.module_id)
             };
         }
@@ -278,20 +270,22 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             node.detectGateLoopContext();
         }
 
-        if (typeof node.detectRouterBusRole === "function") {
-            node.detectRouterBusRole();
-        }
-
         node._isConfiguring = false;
 
         if (typeof node.updateSocketBannerState === "function") {
             node.updateSocketBannerState();
         }
 
-        setTimeout(() => {
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        } else if (isNodeOnActiveCanvas(node, app)) {
             forceNetworkUpdate(app);
             if (node.graph) node.graph.setDirtyCanvas(true, true);
-        }, 50);
+        }
     };
 
     const origOnNodeCreated = nodeType.prototype.onNodeCreated;
@@ -304,7 +298,8 @@ export function setupSmartSocket(nodeType, nodeData, app) {
         node.properties.socket_manifest = "";
         node.properties.bus_lane = 1;
         node.properties.bus_role = "ACTIVE";
-        node.properties.router_partner_id = null;
+        node._cachedBusLane = 1;
+        node._isDormant = false;
         node._isMorphingTopology = false;
         node._isCloning = false;
         node._isInGateLoop = false;
@@ -335,15 +330,18 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             const modId = node.properties?.module_id;
             const schema = modId && window.SSG_ModuleRegistry ? window.SSG_ModuleRegistry[modId] : null;
             const alias = schema?.display_name || (modId ? modId.replace("ssg_module_", "") : "Unassigned");
-            const isBypassed = isChannelBypassed(chanId) || !!node.properties?.bypass;
+            const isGateBypassed = isChannelBypassed(chanId, node);
+            const isDormant = !!node._isDormant || node.properties.bus_lane === 0;
 
             let displayText = `${chanId} (${alias})`;
             let bannerColor = SSG_COLOR_NOMINAL;
+            let subBadge = isDormant ? "[B0: PARKED]" : `[B${node.properties.bus_lane || 1}]`;
+            let badgeColor = isDormant ? SSG_COLOR_MUTED : null;
 
             const inputs = node.inputs || [];
             let connectedInputCount = 0;
             for (let i = 0; i < inputs.length; i++) {
-                if (inputs[i] && inputs[i].link !== null && inputs[i].link !== undefined) {
+                if (inputs[i] && getInputLinkId(node, i, inputs[i]) != null) {
                     connectedInputCount++;
                 }
             }
@@ -351,14 +349,15 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             const outputs = node.outputs || [];
             let connectedOutputCount = 0;
             for (let i = 0; i < outputs.length; i++) {
-                if (outputs[i] && outputs[i].links && outputs[i].links.length > 0) {
+                if (outputs[i] && getOutputLinkIds(node, i, outputs[i]).length > 0) {
                     connectedOutputCount++;
                 }
             }
 
-            // Universal traversal finds modules regardless of root canvas or nested subgraphs
             const allGraphNodes = getUniversalGraphNodes(app, node);
             let hasPairedModule = false;
+            let pairedModuleHardBypassed = false;
+            let pairedModuleNode = null;
 
             if (modId && modId !== "Select Module..." && modId !== "No Modules Found") {
                 for (const n of allGraphNodes) {
@@ -366,25 +365,46 @@ export function setupSmartSocket(nodeType, nodeData, app) {
                     const targetSock = n.properties?.target_socket || n.widgets?.find(w => w.name === "target_socket")?.value;
                     if (targetSock === chanId) {
                         hasPairedModule = true;
+                        pairedModuleNode = n;
+                        if (n.mode === 4) {
+                            pairedModuleHardBypassed = true;
+                        }
                         break;
                     }
                 }
             }
 
+            const isHardBypassed = (node.mode === 4) || Boolean(node.properties?.bypass) || pairedModuleHardBypassed;
+            const isBypassed = isGateBypassed || isHardBypassed;
+
+            const allowUnwiredOutputs = Boolean(
+                schema?.allow_unwired_outputs === true ||
+                schema?.OUTPUT_NODE === true ||
+                schema?.output_node === true ||
+                pairedModuleNode?.type === "SSGChoreographer" ||
+                pairedModuleNode?.comfyClass === "SSGChoreographer" ||
+                pairedModuleNode?.constructor?.nodeData?.output_node === true ||
+                modId === "SSGChoreographer"
+            );
+
             const isUnwired = inputs.length > 0
                 ? (connectedInputCount === 0)
-                : (outputs.length > 0 ? (connectedOutputCount === 0) : true);
+                : (allowUnwiredOutputs ? false : (outputs.length > 0 ? (connectedOutputCount === 0) : true));
 
-            if (isBypassed) {
+            if (isGateBypassed) {
                 displayText = "Injection Bypass Detected";
                 bannerColor = SSG_COLOR_MUTED;
+            } else if (isHardBypassed) {
+                displayText = `${chanId} (${alias}) · BYPASSED`;
+                bannerColor = SSG_COLOR_MUTED;
+                badgeColor = SSG_COLOR_MUTED;
             } else if (!modId || alias === "Unassigned") {
                 displayText = `${chanId} (Unassigned)`;
                 bannerColor = SSG_COLOR_YELLOW_TOPAZ;
-            } else if (!hasPairedModule) {
+            } else if (isDormant) {
                 displayText = `${chanId} (${alias})`;
-                bannerColor = SSG_COLOR_FIRE_OPAL;
-            } else if (isUnwired) {
+                bannerColor = SSG_COLOR_MUTED;
+            } else if (!hasPairedModule || isUnwired) {
                 displayText = `${chanId} (${alias})`;
                 bannerColor = SSG_COLOR_FIRE_OPAL;
             } else {
@@ -393,7 +413,13 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             }
 
             if (typeof node.updateSSGBanner === "function") {
-                node.updateSSGBanner(displayText, bannerColor);
+                node.updateSSGBanner(displayText, bannerColor, subBadge, badgeColor);
+            }
+            if (typeof window.SSG_applyHardBypassVisualState === "function") {
+                window.SSG_applyHardBypassVisualState(node, isHardBypassed);
+            } else if (node._ssgDOMBannerEl) {
+                node._ssgDOMBannerEl.style.opacity = isHardBypassed ? "0.42" : "1";
+                node._ssgDOMBannerEl.style.filter = isHardBypassed ? "grayscale(0.65)" : "";
             }
         };
 
@@ -438,9 +464,10 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             let feedsReturn = false;
 
             if (node.inputs) {
-                for (const inp of node.inputs) {
-                    if (inp.link !== null && inp.link !== undefined) {
-                        const link = getGraphLink(app, node, inp.link);
+                for (let i = 0; i < node.inputs.length; i++) {
+                    const linkId = getInputLinkId(node, i, node.inputs[i]);
+                    if (linkId != null) {
+                        const link = getGraphLink(node?.graph, linkId, app?.graph);
                         if (link) {
                             const upNode = node.graph?.getNodeById ? node.graph.getNodeById(link.origin_id) : app.graph?.getNodeById(link.origin_id);
                             if (upNode && upNode.type === "SSGSmartGateRelay") {
@@ -453,10 +480,11 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             }
 
             if (node.outputs) {
-                for (const out of node.outputs) {
-                    if (out.links && out.links.length > 0) {
-                        for (const lId of out.links) {
-                            const link = getGraphLink(app, node, lId);
+                for (let i = 0; i < node.outputs.length; i++) {
+                    const outLinks = getOutputLinkIds(node, i, node.outputs[i]);
+                    if (outLinks.length > 0) {
+                        for (const lId of outLinks) {
+                            const link = getGraphLink(node?.graph, lId, app?.graph);
                             if (link) {
                                 const dsNode = node.graph?.getNodeById ? node.graph.getNodeById(link.target_id) : app.graph?.getNodeById(link.target_id);
                                 if (dsNode && dsNode.type === "SSGSmartGateReturn") {
@@ -474,141 +502,164 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             node.updateSocketBannerState();
         };
 
-        node.detectRouterBusRole = function () {
-            if (!node.outputs || node.outputs.length === 0) {
+        /**
+         * Sole Authority Handler for Active Bus Lane Assignment.
+         * Validates bounds [0..5] (Lane 0 reserved for B0 Parking).
+         */
+        node.setBusLane = function (laneNum) {
+            const nextLane = Math.max(0, Math.min(5, parseInt(laneNum, 10) || 0));
+
+            if (nextLane === 0) {
+                if (!node._isDormant && node.properties.bus_lane > 0) {
+                    node._cachedBusLane = node.properties.bus_lane;
+                }
+                node.properties.bus_lane = 0;
+                node.properties.bus_role = "PARKED";
+                node._isDormant = true;
+            } else {
+                node._cachedBusLane = nextLane;
+                node.properties.bus_lane = nextLane;
                 node.properties.bus_role = "ACTIVE";
-                node.properties.router_partner_id = null;
-                return;
+                node._isDormant = false;
             }
 
-            let resolvedRole = "ACTIVE";
-            let partnerId = null;
-
-            function drillDownstream(linkId, visited = new Set()) {
-                const link = getGraphLink(app, node, linkId);
-                if (!link || link.target_id == null) return null;
-
-                const targetNode = node.graph?.getNodeById
-                    ? node.graph.getNodeById(link.target_id)
-                    : app.graph?.getNodeById(link.target_id);
-
-                if (!targetNode || visited.has(targetNode)) return null;
-                visited.add(targetNode);
-
-                if (targetNode.type === "Reroute") {
-                    if (targetNode.outputs?.[0]?.links) {
-                        for (const rLink of targetNode.outputs[0].links) {
-                            const res = drillDownstream(rLink, visited);
-                            if (res) return res;
-                        }
-                    }
-                    return null;
-                }
-
-                if (targetNode.type === "SSGSmartRouter") {
-                    return { routerNode: targetNode, slotIdx: link.target_slot };
-                }
-
-                return null;
-            }
-
-            for (const out of node.outputs) {
-                if (out.links && out.links.length > 0) {
-                    for (const lId of out.links) {
-                        const hit = drillDownstream(lId);
-                        if (hit) {
-                            const { routerNode, slotIdx } = hit;
-                            const targetInput = routerNode.inputs?.[slotIdx];
-                            const slotName = targetInput?.name || "";
-                            const slotLabel = targetInput?.label || "";
-
-                            const isBankB = slotName.endsWith("_B") || slotLabel.includes("(B)") || (slotIdx % 2 === 1);
-                            resolvedRole = isBankB ? "SHADOW" : "ACTIVE";
-
-                            const altSlotIdx = isBankB ? slotIdx - 1 : slotIdx + 1;
-                            const altInput = routerNode.inputs?.[altSlotIdx];
-                            if (altInput && altInput.link != null) {
-                                const altLink = getGraphLink(app, routerNode, altInput.link);
-                                if (altLink) {
-                                    let altOrigin = routerNode.graph?.getNodeById
-                                        ? routerNode.graph.getNodeById(altLink.origin_id)
-                                        : app.graph?.getNodeById(altLink.origin_id);
-
-                                    const rVisited = new Set();
-                                    while (altOrigin && altOrigin.type === "Reroute" && !rVisited.has(altOrigin)) {
-                                        rVisited.add(altOrigin);
-                                        const rIn = altOrigin.inputs?.[0]?.link;
-                                        if (rIn != null) {
-                                            const upL = getGraphLink(app, altOrigin, rIn);
-                                            altOrigin = upL ? (routerNode.graph?.getNodeById ? routerNode.graph.getNodeById(upL.origin_id) : app.graph?.getNodeById(upL.origin_id)) : null;
-                                        } else {
-                                            altOrigin = null;
-                                        }
-                                    }
-
-                                    if (altOrigin && altOrigin.type === "SSGSmartSocket") {
-                                        partnerId = altOrigin.properties?.channel_id || null;
-                                    }
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
-                if (partnerId || resolvedRole === "SHADOW") break;
-            }
-
-            node.properties.bus_role = resolvedRole;
-            node.properties.router_partner_id = partnerId;
-
-            if (partnerId && window.SSG_SocketRegistry && window.SSG_SocketRegistry[partnerId]) {
-                const partnerReg = window.SSG_SocketRegistry[partnerId];
-                if (partnerReg.node && partnerReg.node.properties) {
-                    partnerReg.node.properties.router_partner_id = node.properties.channel_id;
-                    if (partnerReg.node.properties.bus_lane !== node.properties.bus_lane) {
-                        partnerReg.node.properties.bus_lane = node.properties.bus_lane;
-                    }
-                }
-            }
-
-            if (node.properties.channel_id && window.SSG_SocketRegistry) {
-                window.SSG_SocketRegistry[node.properties.channel_id] = {
+            const chanId = node.properties.channel_id;
+            const nodeCanvasState = getCanvasStateForNode(node, app);
+            if (chanId && nodeCanvasState.socketRegistry) {
+                nodeCanvasState.socketRegistry[chanId] = {
                     node: node,
                     module_id: node.properties.module_id || null,
-                    channel_id: node.properties.channel_id,
-                    bus_lane: node.properties.bus_lane || 1,
+                    channel_id: chanId,
+                    bus_lane: node.properties.bus_lane,
                     bus_role: node.properties.bus_role,
-                    router_partner_id: node.properties.router_partner_id,
+                    is_dormant: !!node._isDormant,
                     is_transceiver: isTransceiverModule(node.properties.module_id)
                 };
+            }
+
+            node.updateSocketBannerState();
+
+            window.dispatchEvent(new CustomEvent("ssg:socket_lane_changed", {
+                detail: {
+                    canvas_id: nodeCanvasState.canvasId,
+                    channel_id: chanId,
+                    bus_lane: node.properties.bus_lane,
+                    is_dormant: node._isDormant
+                }
+            }));
+
+            if (isNodeOnActiveCanvas(node, app)) {
+                forceNetworkUpdate(app);
             }
         };
 
-        node.setBusLane = function (laneNum, syncPartner = true) {
-            const nextLane = Math.max(1, Math.min(5, laneNum));
-            node.properties.bus_lane = nextLane;
+        /**
+         * State Handshake Handler invoked by downstream traffic switches (SSGSmartRouter).
+         * Derives lane shunt vs. restoration based strictly on activation state.
+         */
+        node.setActiveState = function (isActive) {
+            const chanId = node.properties.channel_id;
+            const nodeCanvasState = getCanvasStateForNode(node, app);
+            const nodeSockReg = nodeCanvasState.socketRegistry;
 
-            if (syncPartner && node.properties.router_partner_id) {
-                const pId = node.properties.router_partner_id;
-                const partnerEntry = window.SSG_SocketRegistry?.[pId];
-                if (partnerEntry && partnerEntry.node && typeof partnerEntry.node.setBusLane === "function") {
-                    partnerEntry.node.setBusLane(nextLane, false);
+            if (isActive) {
+                const wasDormant = Boolean(node._isDormant) || node.properties.bus_lane === 0;
+                if (wasDormant) {
+                    const restoredLane = (node._cachedBusLane && node._cachedBusLane >= 1 && node._cachedBusLane <= 5)
+                        ? node._cachedBusLane
+                        : 1;
+
+                    node.properties.bus_lane = restoredLane;
+                    node.properties.bus_role = "ACTIVE";
+                    node._isDormant = false;
+
+                    if (chanId) {
+                        nodeSockReg[chanId] = {
+                            node: node,
+                            module_id: node.properties.module_id || null,
+                            channel_id: chanId,
+                            bus_lane: node.properties.bus_lane,
+                            bus_role: "ACTIVE",
+                            is_dormant: false,
+                            is_transceiver: isTransceiverModule(node.properties.module_id)
+                        };
+                    }
+
+                    node.updateSocketBannerState();
+
+                    const detail = {
+                        canvas_id: nodeCanvasState.canvasId,
+                        channel_id: chanId,
+                        bus_lane: node.properties.bus_lane,
+                        is_dormant: false,
+                        module_id: node.properties.module_id || null
+                    };
+                    window.dispatchEvent(new CustomEvent("ssg:socket_lane_changed", { detail }));
+                    window.dispatchEvent(new CustomEvent("ssg:bus_sync_tick", { detail }));
+
+                    if (isNodeOnActiveCanvas(node, app)) {
+                        forceNetworkUpdate(app);
+                    }
+                } else if (chanId) {
+                    nodeSockReg[chanId] = {
+                        node: node,
+                        module_id: node.properties.module_id || null,
+                        channel_id: chanId,
+                        bus_lane: node.properties.bus_lane,
+                        bus_role: "ACTIVE",
+                        is_dormant: false,
+                        is_transceiver: isTransceiverModule(node.properties.module_id)
+                    };
+                }
+            } else {
+                const wasActive = !node._isDormant || node.properties.bus_lane !== 0;
+                if (wasActive) {
+                    if (node.properties.bus_lane >= 1 && node.properties.bus_lane <= 5) {
+                        node._cachedBusLane = node.properties.bus_lane;
+                    }
+                    node.properties.bus_lane = 0;
+                    node.properties.bus_role = "PARKED";
+                    node._isDormant = true;
+
+                    if (chanId) {
+                        nodeSockReg[chanId] = {
+                            node: node,
+                            module_id: node.properties.module_id || null,
+                            channel_id: chanId,
+                            bus_lane: 0,
+                            bus_role: "PARKED",
+                            is_dormant: true,
+                            is_transceiver: isTransceiverModule(node.properties.module_id)
+                        };
+                    }
+
+                    node.updateSocketBannerState();
+
+                    const detail = {
+                        canvas_id: nodeCanvasState.canvasId,
+                        channel_id: chanId,
+                        bus_lane: 0,
+                        is_dormant: true,
+                        module_id: node.properties.module_id || null
+                    };
+                    window.dispatchEvent(new CustomEvent("ssg:socket_lane_changed", { detail }));
+                    window.dispatchEvent(new CustomEvent("ssg:bus_sync_tick", { detail }));
+
+                    if (isNodeOnActiveCanvas(node, app)) {
+                        forceNetworkUpdate(app);
+                    }
+                } else if (chanId) {
+                    nodeSockReg[chanId] = {
+                        node: node,
+                        module_id: node.properties.module_id || null,
+                        channel_id: chanId,
+                        bus_lane: 0,
+                        bus_role: "PARKED",
+                        is_dormant: true,
+                        is_transceiver: isTransceiverModule(node.properties.module_id)
+                    };
                 }
             }
-
-            if (node.properties.channel_id && window.SSG_SocketRegistry) {
-                window.SSG_SocketRegistry[node.properties.channel_id] = {
-                    node: node,
-                    module_id: node.properties.module_id || null,
-                    channel_id: node.properties.channel_id,
-                    bus_lane: node.properties.bus_lane,
-                    bus_role: node.properties.bus_role || "ACTIVE",
-                    router_partner_id: node.properties.router_partner_id || null,
-                    is_transceiver: isTransceiverModule(node.properties.module_id)
-                };
-            }
-
-            forceNetworkUpdate(app);
         };
 
         node.applySchemaTopology = function (schema) {
@@ -707,19 +758,15 @@ export function setupSmartSocket(nodeType, nodeData, app) {
                 node._ssgRefreshModuleDropdown();
             }
 
-            if (typeof node.detectRouterBusRole === "function") {
-                node.detectRouterBusRole();
-            }
-
             if (chanId) {
-                window.SSG_SocketRegistry = window.SSG_SocketRegistry || {};
-                window.SSG_SocketRegistry[chanId] = {
+                const nodeSockReg = getCanvasStateForNode(node, app).socketRegistry;
+                nodeSockReg[chanId] = {
                     node: node,
                     module_id: moduleId,
                     channel_id: chanId,
-                    bus_lane: node.properties.bus_lane || 1,
+                    bus_lane: node.properties.bus_lane,
                     bus_role: node.properties.bus_role || "ACTIVE",
-                    router_partner_id: node.properties.router_partner_id || null,
+                    is_dormant: !!node._isDormant,
                     is_transceiver: isTransceiverModule(moduleId)
                 };
             }
@@ -764,54 +811,135 @@ export function setupSmartSocket(nodeType, nodeData, app) {
             if (typeof node.detectGateLoopContext === "function") {
                 node.detectGateLoopContext();
             }
-            if (typeof node.detectRouterBusRole === "function") {
-                node.detectRouterBusRole();
-            }
             node.updateSocketBannerState();
             forceNetworkUpdate(app);
         };
 
-        window.SSG_SocketRegistry = window.SSG_SocketRegistry || {};
-        window.SSG_SocketRegistry[node.properties.channel_id] = {
+        const initSockReg = getCanvasStateForNode(node, app).socketRegistry;
+        initSockReg[node.properties.channel_id] = {
             node: node,
             module_id: null,
             channel_id: node.properties.channel_id,
-            bus_lane: node.properties.bus_lane || 1,
+            bus_lane: node.properties.bus_lane,
             bus_role: "ACTIVE",
-            router_partner_id: null,
+            is_dormant: false,
             is_transceiver: false
         };
 
         node._ssgRefreshModuleDropdown();
-        node.detectRouterBusRole();
         node.updateSocketBannerState();
         updateNodeBounds(node, SSG_DEFAULT_WIDTH, 120);
 
-        setTimeout(() => {
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        } else if (isNodeOnActiveCanvas(node, app)) {
             forceNetworkUpdate(app);
             if (node.graph) node.graph.setDirtyCanvas(true, true);
-        }, 50);
+        }
     };
 
     const origOnRemoved = nodeType.prototype.onRemoved;
     nodeType.prototype.onRemoved = function () {
+        const node = this;
+        const hostGraph = node.graph;
+        const chanId = node.properties?.channel_id;
+        const nodeSockReg = getCanvasStateForNode(node, app).socketRegistry;
+
         if (origOnRemoved) origOnRemoved.apply(this, arguments);
 
-        const node = this;
-        const chanId = node.properties?.channel_id;
-
-        if (chanId && window.SSG_SocketRegistry && window.SSG_SocketRegistry[chanId]) {
-            delete window.SSG_SocketRegistry[chanId];
+        if (chanId && nodeSockReg && nodeSockReg[chanId]) {
+            delete nodeSockReg[chanId];
         }
 
-        setTimeout(() => {
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine) {
+            window.SSG_HydrationEngine.requestCoalescedRefresh(
+                hostGraph || node,
+                { network: true, hud: true, dropdowns: true },
+                app
+            );
+        } else if (!node.graph || isNodeOnActiveCanvas(node, app)) {
             forceNetworkUpdate(app);
-        }, 30);
+        }
+    };
+
+    const origOnModeChange = nodeType.prototype.onModeChange;
+    nodeType.prototype.onModeChange = function (mode) {
+        if (origOnModeChange) origOnModeChange.apply(this, arguments);
+        const node = this;
+        const chanId = node.properties?.channel_id;
+        const isHardBypassed = node.mode === 4 || Boolean(node.properties?.bypass);
+        if (typeof node.updateSocketBannerState === "function") {
+            node.updateSocketBannerState();
+        }
+        if (chanId) {
+            const allNodes = getUniversalGraphNodes(app, node);
+            for (const n of allNodes) {
+                if (!n || n === node) continue;
+                const targetSock = n.properties?.target_socket || n.widgets?.find(w => w.name === "target_socket")?.value;
+                if (targetSock === chanId) {
+                    if (typeof window.SSG_applyHardBypassVisualState === "function") {
+                        window.SSG_applyHardBypassVisualState(n, isHardBypassed || n.mode === 4);
+                    }
+                    if (typeof n.updateStatusBanner === "function") {
+                        n.updateStatusBanner();
+                    }
+                    n.setDirtyCanvas?.(true, true);
+                }
+            }
+        }
+        window.dispatchEvent(new CustomEvent("ssg:hard_bypass_changed", {
+            detail: { canvas_id: getCanvasIdForNode(node, app), channel_id: chanId, node_id: node.id, mode: node.mode, bypassed: isHardBypassed }
+        }));
+        if (isNodeOnActiveCanvas(node, app) && typeof window.SSG_updateHUDState === "function") {
+            window.SSG_updateHUDState(app);
+        }
+        node.setDirtyCanvas?.(true, true);
     };
 
     const origOnDrawForeground = nodeType.prototype.onDrawForeground;
     nodeType.prototype.onDrawForeground = function (ctx) {
         if (origOnDrawForeground) origOnDrawForeground.apply(this, arguments);
+        const node = this;
+        const chanId = node.properties?.channel_id;
+        let isHardBypassed = node.mode === 4 || Boolean(node.properties?.bypass);
+        if (!isHardBypassed && typeof window.SSG_isNodeHardBypassed === "function") {
+            isHardBypassed = window.SSG_isNodeHardBypassed(node);
+        }
+        if (node._ssgSocketHardBypassed !== isHardBypassed) {
+            node._ssgSocketHardBypassed = isHardBypassed;
+            if (typeof node.updateSocketBannerState === "function") {
+                node.updateSocketBannerState();
+            }
+            window.dispatchEvent(new CustomEvent("ssg:hard_bypass_changed", {
+                detail: { canvas_id: getCanvasIdForNode(node, app), channel_id: chanId, node_id: node.id, mode: node.mode, bypassed: isHardBypassed }
+            }));
+            if (isNodeOnActiveCanvas(node, app) && typeof window.SSG_updateHUDState === "function") {
+                window.SSG_updateHUDState(app);
+            }
+        }
+        if (isHardBypassed && ctx && node.size) {
+            const titleH = (typeof LiteGraph !== "undefined" && LiteGraph.NODE_TITLE_HEIGHT) ? LiteGraph.NODE_TITLE_HEIGHT : 30;
+            const collapsed = Boolean(node.flags?.collapsed);
+            const w = node.size[0] || 200;
+            const h = collapsed ? titleH : (node.size[1] + titleH);
+            ctx.save();
+            ctx.fillStyle = node.mode === 4 ? "rgba(8, 11, 16, 0.36)" : "rgba(8, 11, 16, 0.52)";
+            ctx.beginPath();
+            if (typeof ctx.roundRect === "function") {
+                ctx.roundRect(0, -titleH, w, h, [8]);
+            } else {
+                ctx.rect(0, -titleH, w, h);
+            }
+            ctx.fill();
+            ctx.strokeStyle = "rgba(100, 116, 139, 0.55)";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.restore();
+        }
     };
 }
 
@@ -819,14 +947,15 @@ app.registerExtension({
     name: "SSG.SmartSocket.Engine",
 
     afterConfigureGraph() {
-        setTimeout(() => {
-            const allNodes = getUniversalGraphNodes(app);
-            allNodes.forEach(n => {
-                if (n && n.type === "SSGSmartSocket" && typeof n.updateSocketBannerState === "function") {
-                    n.updateSocketBannerState();
-                }
-            });
-            if (app.graph) app.graph.setDirtyCanvas(true, true);
-        }, 100);
+        if (typeof window !== "undefined" && window.SSG_HydrationEngine?.isHydratingCanvas(app?.graph, app)) {
+            return;
+        }
+        const allNodes = getUniversalGraphNodes(app);
+        allNodes.forEach(n => {
+            if (n && n.type === "SSGSmartSocket" && typeof n.updateSocketBannerState === "function") {
+                n.updateSocketBannerState();
+            }
+        });
+        if (app.graph) app.graph.setDirtyCanvas(true, true);
     }
 });
