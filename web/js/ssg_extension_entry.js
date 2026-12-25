@@ -529,6 +529,14 @@ app.graphToPrompt = async function() {
         // 1. VAULT (Cache Severing)
         // ------------------------------------------------------------------
         if (graphNode.type === "SSGSmartVault" && promptNode) {
+            const resolvedVaultId = (
+                graphNode.properties?.channel_id ||
+                graphNode.properties?.vault_id ||
+                String(nodeId)
+            ).trim();
+            if (!promptNode.inputs) promptNode.inputs = {};
+            promptNode.inputs.vault_id = resolvedVaultId;
+
             let isPlayback = false;
 
             if (promptNode.inputs && promptNode.inputs.cache_switch !== undefined) {

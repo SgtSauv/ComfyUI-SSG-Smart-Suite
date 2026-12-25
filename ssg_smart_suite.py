@@ -293,7 +293,7 @@ class SSGSmartVault:
     CATEGORY = "SSG Network Logic"
 
     def manage_vault_cache(self, flush_switch, cache_switch, vault_manifest="", schema_generation=0, vault_id="", **kwargs):
-        channel_name = kwargs.get("channel_id", vault_id or "SSG_Vault_1")
+        channel_name = (kwargs.get("channel_id") or vault_id or "SSG_Vault_1").strip()
 
         effective_flush = False if cache_switch else flush_switch
 

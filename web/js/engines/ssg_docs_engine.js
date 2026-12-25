@@ -32,9 +32,9 @@ function ensureDocsModalStyles() {
         }
 
         .ssg-docs-window {
-            width: 90vw !important;
-            max-width: 1360px !important;
-            height: 86vh !important;
+            width: 92vw !important;
+            max-width: min(1920px, 95vw) !important;
+            height: 88vh !important;
             background: #090c10 !important;
             border: 1px solid rgba(0, 229, 255, 0.4) !important;
             border-radius: 6px !important;
@@ -164,8 +164,119 @@ function ensureDocsModalStyles() {
             display: flex !important;
             flex-direction: column !important;
             gap: 12px !important;
-            max-width: 1000px !important;
+            max-width: min(1560px, 100%) !important;
             margin: 0 auto !important;
+        }
+
+        .ssg-docs-img {
+            max-width: 100% !important;
+            height: auto !important;
+            display: block !important;
+            margin: 0 auto !important;
+            border-radius: 6px !important;
+        }
+
+        .ssg-docs-img-badge {
+            display: inline-block !important;
+            vertical-align: middle !important;
+            height: auto !important;
+            max-height: 32px !important;
+            margin: 2px 4px !important;
+            border-radius: 4px !important;
+        }
+
+        .ssg-docs-img-center {
+            text-align: center !important;
+            margin: 10px 0 !important;
+        }
+
+        .ssg-docs-details {
+            border: 1px solid #1e293b !important;
+            border-radius: 6px !important;
+            background: #0a0e14 !important;
+            margin: 3px 0 !important;
+            overflow: hidden !important;
+        }
+
+        .ssg-docs-details + hr,
+        .ssg-docs-details + .ssg-docs-hr {
+            display: none !important;
+        }
+
+        .ssg-docs-details > summary {
+            cursor: pointer !important;
+            padding: 6px 12px !important;
+            font-family: monospace !important;
+            font-size: 12px !important;
+            font-weight: 700 !important;
+            color: ${HUD_COLOR_CYAN} !important;
+            background: #0f1520 !important;
+            user-select: none !important;
+            list-style: none !important;
+            display: flex !important;
+            align-items: center !important;
+            gap: 8px !important;
+        }
+
+        .ssg-docs-details > summary::-webkit-details-marker {
+            display: none !important;
+        }
+
+        .ssg-docs-details > summary::before {
+            content: "▸" !important;
+            font-size: 11px !important;
+            color: ${HUD_COLOR_CYAN} !important;
+            transition: transform 0.15s ease !important;
+        }
+
+        .ssg-docs-details[open] > summary::before {
+            transform: rotate(90deg) !important;
+        }
+
+        .ssg-docs-details[open] > summary {
+            border-bottom: 1px solid #1e293b !important;
+        }
+
+        .ssg-docs-details > ul,
+        .ssg-docs-details > ol {
+            margin: 0 !important;
+            padding: 10px 18px 12px 30px !important;
+        }
+
+        .ssg-docs-details > ul > li,
+        .ssg-docs-details > ol > li {
+            margin: 6px 0 !important;
+            line-height: 1.55 !important;
+        }
+
+        .ssg-docs-details > p,
+        .ssg-docs-details > .ssg-docs-p {
+            margin: 8px 16px !important;
+            line-height: 1.55 !important;
+        }
+
+        .ssg-docs-details > ul > li,
+        .ssg-docs-details > ol > li,
+        .ssg-docs-details > p,
+        .ssg-docs-details > .ssg-docs-p {
+            color: #a8b5c6 !important;
+        }
+
+        .ssg-docs-details strong {
+            color: #f1f5f9 !important;
+            font-weight: 700 !important;
+        }
+
+        .ssg-docs-sep {
+            display: inline-block !important;
+            padding: 0 12px !important;
+            color: #475569 !important;
+            font-weight: 700 !important;
+            user-select: none !important;
+        }
+
+        .ssg-docs-details-body {
+            padding: 12px 14px !important;
         }
 
         .ssg-docs-h1 {
@@ -759,6 +870,31 @@ export function resolveSuiteDocTarget(rawHref, folder = "ComfyUI-SSG-Smart-Suite
     return null;
 }
 
+function resolveDocAssetUrl(rawSrc, extensionFolder = "ComfyUI-SSG-Smart-Suite") {
+    let cleanSrc = String(rawSrc || "").trim();
+    if (!cleanSrc) return "";
+    if (/^(?:https?:|data:)/i.test(cleanSrc)) return cleanSrc;
+    cleanSrc = cleanSrc
+        .replace(/\\/g, "/")
+        .replace(/^(?:\.\/|\.\.\/)+/, "")
+        .replace(/^\/+/, "")
+        .replace(/^web\//, "");
+    return `/extensions/${extensionFolder}/${cleanSrc}`;
+}
+
+function isReadmeBadgeImage(alt, imgSrc, targetUrl) {
+    const hay = `${alt || ""} ${imgSrc || ""} ${targetUrl || ""}`.toLowerCase();
+    return (
+        hay.includes("img.shields.io") ||
+        hay.includes("shields.io") ||
+        hay.includes("badge") ||
+        hay.includes("buymeacoffee") ||
+        hay.includes("buy me a coffee") ||
+        hay.includes("civitai") ||
+        hay.includes("github.com")
+    );
+}
+
 export function renderSimpleMarkdown(mdText, extensionFolder = "ComfyUI-SSG-Smart-Suite") {
     if (!mdText) return "<p>No documentation found.</p>";
 
@@ -768,6 +904,16 @@ export function renderSimpleMarkdown(mdText, extensionFolder = "ComfyUI-SSG-Smar
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
+
+    // Preserve native <details> / <summary> blocks so NetHub Matrix cards render collapsed by default
+    text = text.replace(/&lt;details([^&]*?)&gt;/gi, (_, attrs) => `<details class="ssg-docs-details"${/\bopen\b/i.test(attrs) ? " open" : ""}>`);
+    text = text.replace(/&lt;\/details&gt;/gi, "</details>");
+    text = text.replace(/&lt;summary&gt;([\s\S]*?)&lt;\/summary&gt;/gi, (_, title) => {
+        const safeTitle = title
+            .replace(/&lt;(\/?)(strong|code)&gt;/gi, "<$1$2>")
+            .trim();
+        return `<summary>${safeTitle}</summary>`;
+    });
 
     const codeBlocks = [];
     text = text.replace(/```([a-zA-Z0-9_-]*)[ \t]*\n([\s\S]*?)```/g, (_, _lang, code) => {
@@ -783,23 +929,37 @@ export function renderSimpleMarkdown(mdText, extensionFolder = "ComfyUI-SSG-Smar
         return `\x00INLINECODE_${idx}\x00`;
     });
 
+    text = text.replace(/ \u00b7 /g, '<span class="ssg-docs-sep">\u00b7</span>');
+
     text = text.replace(/\$\\rightarrow\$/g, "→").replace(/\\rightarrow/g, "→");
 
-    text = text.replace(/\[!\[(.*?)\]\((.*?)\)\]\((.*?)\)/g, (match, alt, imgSrc, targetUrl) => {
-        let cleanImgSrc = imgSrc.trim();
-        if (!cleanImgSrc.startsWith("http://") && !cleanImgSrc.startsWith("https://") && !cleanImgSrc.startsWith("data:")) {
-            cleanImgSrc = cleanImgSrc.replace(/^(\.\/|\/)?(web\/)?/, "");
-            cleanImgSrc = `/extensions/${extensionFolder}/${cleanImgSrc}`;
+    // Allow safe HTML image alignment/sizing tags (<p align="center"><img ... width="..."></p>)
+    text = text.replace(
+        /&lt;p\s+align=["']?(center|left|right)["']?\s*&gt;([\s\S]*?)&lt;\/p&gt;/gi,
+        (_, align, inner) => {
+            const safeAlign = align.toLowerCase();
+            const restoredInner = inner.replace(/&lt;img\s+([^&]*?)\/?&gt;/gi, (__, attrs) => {
+                const srcMatch = attrs.match(/\bsrc=["']([^"']+)["']/i);
+                const altMatch = attrs.match(/\balt=["']([^"']*)["']/i);
+                const widthMatch = attrs.match(/\bwidth=["']?(\d+%?)["']?/i);
+                if (!srcMatch) return "";
+                const resolved = resolveDocAssetUrl(srcMatch[1], extensionFolder);
+                const alt = altMatch ? altMatch[1] : "";
+                const widthStyle = widthMatch ? `width:${/^\d+$/.test(widthMatch[1]) ? `${widthMatch[1]}px` : widthMatch[1]};` : "";
+                return `<img src="${resolved}" alt="${alt}" class="ssg-docs-img" style="${widthStyle}" />`;
+            });
+            return `<div class="ssg-docs-img-center" style="text-align:${safeAlign};">${restoredInner}</div>`;
         }
-        return `<a href="${targetUrl.trim()}" target="_blank" rel="noopener noreferrer"><img src="${cleanImgSrc}" alt="${alt}" class="ssg-docs-img-badge" /></a>`;
+    );
+
+    text = text.replace(/\[!\[(.*?)\]\((.*?)\)\]\((.*?)\)/g, (match, alt, imgSrc, targetUrl) => {
+        const cleanImgSrc = resolveDocAssetUrl(imgSrc, extensionFolder);
+        const imgClass = isReadmeBadgeImage(alt, imgSrc, targetUrl) ? "ssg-docs-img-badge" : "ssg-docs-img";
+        return `<a href="${targetUrl.trim()}" target="_blank" rel="noopener noreferrer"><img src="${cleanImgSrc}" alt="${alt}" class="${imgClass}" /></a>`;
     });
 
     text = text.replace(/!\[(.*?)\]\((.*?)\)/g, (match, alt, src) => {
-        let cleanSrc = src.trim();
-        if (!cleanSrc.startsWith("http://") && !cleanSrc.startsWith("data:")) {
-            cleanSrc = cleanSrc.replace(/^(\.\/|\/)?(web\/)?/, "");
-            cleanSrc = `/extensions/${extensionFolder}/${cleanSrc}`;
-        }
+        const cleanSrc = resolveDocAssetUrl(src, extensionFolder);
         return `<img src="${cleanSrc}" alt="${alt}" class="ssg-docs-img" />`;
     });
 
@@ -920,6 +1080,9 @@ export function renderSimpleMarkdown(mdText, extensionFolder = "ComfyUI-SSG-Smar
         if (!trimmed) return "";
         if (
             trimmed.startsWith("<div") ||
+            trimmed.startsWith("<details") ||
+            trimmed.startsWith("</details") ||
+            trimmed.startsWith("<summary") ||
             trimmed.startsWith("<blockquote") ||
             trimmed.startsWith("<pre") ||
             trimmed.startsWith("<ul") ||

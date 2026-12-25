@@ -1,4 +1,4 @@
-# SSG Smart Suite V4.5.0 for ComfyUI
+# SSG Smart Suite V4.5.1 for ComfyUI
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?logo=github)](https://github.com/SgtSauv/ComfyUI-SSG-Smart-Suite)
 [![Civitai](https://img.shields.io/badge/Civitai-Model_Page-0080FF?logo=civitai)](https://civitai.com/models/2889469/comfyui-ssg-smart-suite)
@@ -6,6 +6,12 @@
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Donate-orange?style=flat-square&logo=buy-me-a-coffee)](https://www.buymeacoffee.com/sgtsauv)
 
 > *"We build tools that tune the engine. We don't just repaint the chassis."*
+
+---
+
+## 🔧 What's New in V4.5.1
+
+* **Quick Patch:** Fixed a cache-key collision bug in **SSG Smart Vault** when running multiple vaults in the same workflow (each vault now keeps its own isolated `vault_id`), and added a couple minor tweaks to the **Smart HUD Docs Viewer** (collapsible NetHub Matrix card support, centered/responsive image handling, and wider desktop modal sizing).
 
 ---
 
