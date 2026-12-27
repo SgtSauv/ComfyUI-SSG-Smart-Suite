@@ -1,4 +1,4 @@
-# SSG Smart Suite V4.5.2 for ComfyUI
+# SSG Smart Suite V4.5.3 for ComfyUI
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?logo=github)](https://github.com/SgtSauv/ComfyUI-SSG-Smart-Suite)
 [![Civitai](https://img.shields.io/badge/Civitai-Model_Page-0080FF?logo=civitai)](https://civitai.com/models/2889469/comfyui-ssg-smart-suite)
@@ -6,6 +6,13 @@
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Donate-orange?style=flat-square&logo=buy-me-a-coffee)](https://www.buymeacoffee.com/sgtsauv)
 
 > *"We build tools that tune the engine. We don't just repaint the chassis."*
+
+---
+
+## 🔒 What's New in V4.5.3
+
+* **XSS Hardening (`web/js/engines/ssg_docs_engine.js`):** Added strict URL scheme allowlists, attribute quote escaping, and safe escaping for API responses and error messages in the offline Docs Viewer Markdown renderer.
+* **Smart HUD DOM Escaping (`web/js/ssg_smart_hud.js`):** Replaced unsafe HTML interpolation with `textContent` and `createTextNode` DOM updates for safer rendering.
 
 ---
 
