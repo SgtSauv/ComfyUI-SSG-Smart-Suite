@@ -876,16 +876,47 @@ export function resolveSuiteDocTarget(rawHref, folder = "ComfyUI-SSG-Smart-Suite
     return null;
 }
 
+function escapeDocsAttr(val) {
+    return String(val ?? "")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function sanitizeDocHref(rawUrl) {
+    const clean = String(rawUrl || "").trim();
+    if (!clean) return "#";
+    if (clean.startsWith("#")) return clean;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(clean)) {
+        if (/^(?:https?:|mailto:)/i.test(clean)) return clean;
+        return "#";
+    }
+    return clean;
+}
+
+function sanitizeDocImgSrc(rawSrc) {
+    const clean = String(rawSrc || "").trim();
+    if (!clean) return "";
+    if (/^data:/i.test(clean)) {
+        return /^data:image\/(?:png|jpeg|gif|webp);/i.test(clean) ? clean : "";
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(clean)) {
+        return /^https?:/i.test(clean) ? clean : "";
+    }
+    return clean;
+}
+
 function resolveDocAssetUrl(rawSrc, extensionFolder = "ComfyUI-SSG-Smart-Suite") {
     let cleanSrc = String(rawSrc || "").trim();
     if (!cleanSrc) return "";
-    if (/^(?:https?:|data:)/i.test(cleanSrc)) return cleanSrc;
+    if (/^(?:https?:|data:)/i.test(cleanSrc)) return sanitizeDocImgSrc(cleanSrc);
+    if (/^[a-z][a-z0-9+.-]*:/i.test(cleanSrc)) return "";
     cleanSrc = cleanSrc
         .replace(/\\/g, "/")
         .replace(/^(?:\.\/|\.\.\/)+/, "")
         .replace(/^\/+/, "")
         .replace(/^web\//, "");
-    return `/extensions/${extensionFolder}/${cleanSrc}`;
+    const safeFolder = encodeURIComponent(String(extensionFolder || "ComfyUI-SSG-Smart-Suite"));
+    return `/extensions/${safeFolder}/${cleanSrc}`;
 }
 
 function isReadmeBadgeImage(alt, imgSrc, targetUrl) {
@@ -949,8 +980,8 @@ export function renderSimpleMarkdown(mdText, extensionFolder = "ComfyUI-SSG-Smar
                 const altMatch = attrs.match(/\balt=["']([^"']*)["']/i);
                 const widthMatch = attrs.match(/\bwidth=["']?(\d+%?)["']?/i);
                 if (!srcMatch) return "";
-                const resolved = resolveDocAssetUrl(srcMatch[1], extensionFolder);
-                const alt = altMatch ? altMatch[1] : "";
+                const resolved = escapeDocsAttr(sanitizeDocImgSrc(resolveDocAssetUrl(srcMatch[1], extensionFolder)));
+                const alt = escapeDocsAttr(altMatch ? altMatch[1] : "");
                 const widthStyle = widthMatch ? `width:${/^\d+$/.test(widthMatch[1]) ? `${widthMatch[1]}px` : widthMatch[1]};` : "";
                 return `<img src="${resolved}" alt="${alt}" class="ssg-docs-img" style="${widthStyle}" />`;
             });
@@ -959,18 +990,22 @@ export function renderSimpleMarkdown(mdText, extensionFolder = "ComfyUI-SSG-Smar
     );
 
     text = text.replace(/\[!\[(.*?)\]\((.*?)\)\]\((.*?)\)/g, (match, alt, imgSrc, targetUrl) => {
-        const cleanImgSrc = resolveDocAssetUrl(imgSrc, extensionFolder);
+        const cleanImgSrc = escapeDocsAttr(sanitizeDocImgSrc(resolveDocAssetUrl(imgSrc, extensionFolder)));
+        const safeHref = escapeDocsAttr(sanitizeDocHref(targetUrl));
+        const safeAlt = escapeDocsAttr(alt);
         const imgClass = isReadmeBadgeImage(alt, imgSrc, targetUrl) ? "ssg-docs-img-badge" : "ssg-docs-img";
-        return `<a href="${targetUrl.trim()}" target="_blank" rel="noopener noreferrer"><img src="${cleanImgSrc}" alt="${alt}" class="${imgClass}" /></a>`;
+        return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer"><img src="${cleanImgSrc}" alt="${safeAlt}" class="${imgClass}" /></a>`;
     });
 
     text = text.replace(/!\[(.*?)\]\((.*?)\)/g, (match, alt, src) => {
-        const cleanSrc = resolveDocAssetUrl(src, extensionFolder);
-        return `<img src="${cleanSrc}" alt="${alt}" class="ssg-docs-img" />`;
+        const cleanSrc = escapeDocsAttr(sanitizeDocImgSrc(resolveDocAssetUrl(src, extensionFolder)));
+        const safeAlt = escapeDocsAttr(alt);
+        return `<img src="${cleanSrc}" alt="${safeAlt}" class="ssg-docs-img" />`;
     });
 
     text = text.replace(/\[(.*?)\]\((.*?)\)/g, (match, label, url) => {
-        return `<a href="${url.trim()}" target="_blank" rel="noopener noreferrer" class="ssg-docs-link">${label}</a>`;
+        const safeHref = escapeDocsAttr(sanitizeDocHref(url));
+        return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="ssg-docs-link">${label}</a>`;
     });
 
     text = text.replace(/((?:^(?:&gt;|>)[ \t]?[^\n]*(?:\n|$))+)/gm, (bqMatch) => {
@@ -1146,10 +1181,10 @@ function renderTelemetryBenchmarksCard(benchmarks) {
 
         rowsHtml += `
             <tr>
-                <td style="color: ${HUD_COLOR_CYAN}; font-weight: bold; font-family: monospace;">${family}</td>
-                <td style="font-family: monospace; text-align: center;">${runs}</td>
-                <td style="font-family: monospace; text-align: right;">${total}s</td>
-                <td style="font-family: monospace; text-align: right; color: #00ff88; font-weight: bold;">${avg}s</td>
+                <td style="color: ${HUD_COLOR_CYAN}; font-weight: bold; font-family: monospace;">${escapeDocsHtml(family)}</td>
+                <td style="font-family: monospace; text-align: center;">${escapeDocsHtml(runs)}</td>
+                <td style="font-family: monospace; text-align: right;">${escapeDocsHtml(total)}s</td>
+                <td style="font-family: monospace; text-align: right; color: #00ff88; font-weight: bold;">${escapeDocsHtml(avg)}s</td>
             </tr>
         `;
     });
@@ -1445,7 +1480,7 @@ export async function openDocsModal(onTitleUpdate = null) {
     const titleEl = document.createElement("div");
     titleEl.className = "ssg-docs-title";
     const initialVer = cachedSuiteVersion ? `v${cachedSuiteVersion}` : "v4.0";
-    titleEl.innerHTML = `<span>SSG Smart Suite Manual & Documentation</span><span class="ssg-docs-code" style="margin-left: 8px;">${initialVer}</span>`;
+    titleEl.innerHTML = `<span>SSG Smart Suite Manual & Documentation</span><span class="ssg-docs-code" style="margin-left: 8px;">${escapeDocsHtml(initialVer)}</span>`;
 
     const closeBtn = document.createElement("button");
     closeBtn.className = "ssg-docs-close-btn";
@@ -1479,7 +1514,7 @@ export async function openDocsModal(onTitleUpdate = null) {
             suiteDocs = await suiteResp.json();
             if (suiteDocs.version) {
                 cachedSuiteVersion = suiteDocs.version;
-                titleEl.innerHTML = `<span>SSG Smart Suite Manual & Documentation</span><span class="ssg-docs-code" style="margin-left: 8px;">v${cachedSuiteVersion}</span>`;
+                titleEl.innerHTML = `<span>SSG Smart Suite Manual & Documentation</span><span class="ssg-docs-code" style="margin-left: 8px;">v${escapeDocsHtml(cachedSuiteVersion)}</span>`;
                 if (typeof onTitleUpdate === "function") onTitleUpdate();
             }
             if (suiteDocs.hud_guide) {
@@ -1750,7 +1785,7 @@ export async function openDocsModal(onTitleUpdate = null) {
                         const errJson = await resp.json();
                         if (errJson && errJson.error) errText = errJson.error;
                     } catch (_ignored) {}
-                    bodyWrap.innerHTML = `<p style="color:#ff5577;font-family:monospace;">Could not load <code>${group}.md</code>: ${errText}</p>`;
+                    bodyWrap.innerHTML = `<p style="color:#ff5577;font-family:monospace;">Could not load <code>${escapeDocsHtml(group)}.md</code>: ${escapeDocsHtml(errText)}</p>`;
                     return;
                 }
                 const data = await resp.json();
@@ -1760,7 +1795,7 @@ export async function openDocsModal(onTitleUpdate = null) {
                 bodyWrap.innerHTML = renderSimpleMarkdown(mdText, item.folder);
                 bindBuildLogLinks(bodyWrap);
             } catch (err) {
-                bodyWrap.innerHTML = `<p style="color:#ff5577;font-family:monospace;">Failed to fetch build log <code>${group}.md</code>: ${String(err)}</p>`;
+                bodyWrap.innerHTML = `<p style="color:#ff5577;font-family:monospace;">Failed to fetch build log <code>${escapeDocsHtml(group)}.md</code>: ${escapeDocsHtml(String(err))}</p>`;
             }
         };
 

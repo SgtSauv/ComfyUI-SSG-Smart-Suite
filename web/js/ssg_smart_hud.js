@@ -1050,7 +1050,12 @@ function showContextMenu(e, itemData, app) {
     if (itemData.isTag) {
         const focusItem = document.createElement("div");
         focusItem.className = "ssg-hud-context-item";
-        focusItem.innerHTML = `<span><span>🎯</span> ${formatNodeLabel("Focus Tag", itemData.node)}</span>`;
+        const focusOuter = document.createElement("span");
+        const focusIcon = document.createElement("span");
+        focusIcon.textContent = "🎯";
+        focusOuter.appendChild(focusIcon);
+        focusOuter.appendChild(document.createTextNode(` ${formatNodeLabel("Focus Tag", itemData.node)}`));
+        focusItem.appendChild(focusOuter);
         focusItem.onclick = () => {
             closeContextMenu();
             focusAndCenterOnNode(app, itemData.node);
@@ -1083,7 +1088,9 @@ function showContextMenu(e, itemData, app) {
                 const subOpt = document.createElement("div");
                 subOpt.className = "ssg-hud-context-item";
                 const isSelected = typeWidget.value === val;
-                subOpt.innerHTML = `<span>${isSelected ? "● " : "○ "}${val}</span>`;
+                const subOptSpan = document.createElement("span");
+                subOptSpan.textContent = `${isSelected ? "● " : "○ "}${val}`;
+                subOpt.appendChild(subOptSpan);
                 subOpt.onclick = (ev) => {
                     ev.stopPropagation();
                     closeContextMenu();
@@ -1171,7 +1178,12 @@ function showContextMenu(e, itemData, app) {
 
     const focusMasterItem = document.createElement("div");
     focusMasterItem.className = "ssg-hud-context-item";
-    focusMasterItem.innerHTML = `<span><span>🎯</span> ${formatNodeLabel(itemData.masterFocusLabel || "Focus Transmitter", itemData.node)}</span>`;
+    const focusMasterOuter = document.createElement("span");
+    const focusMasterIcon = document.createElement("span");
+    focusMasterIcon.textContent = "🎯";
+    focusMasterOuter.appendChild(focusMasterIcon);
+    focusMasterOuter.appendChild(document.createTextNode(` ${formatNodeLabel(itemData.masterFocusLabel || "Focus Transmitter", itemData.node)}`));
+    focusMasterItem.appendChild(focusMasterOuter);
     focusMasterItem.onclick = () => {
         closeContextMenu();
         if (itemData.node) focusAndCenterOnNode(app, itemData.node);
@@ -1183,7 +1195,12 @@ function showContextMenu(e, itemData, app) {
             if (extra.node) {
                 const subFocusItem = document.createElement("div");
                 subFocusItem.className = "ssg-hud-context-item";
-                subFocusItem.innerHTML = `<span><span>🎯</span> ${formatNodeLabel(extra.label, extra.node)}</span>`;
+                const subFocusOuter = document.createElement("span");
+                const subFocusIcon = document.createElement("span");
+                subFocusIcon.textContent = "🎯";
+                subFocusOuter.appendChild(subFocusIcon);
+                subFocusOuter.appendChild(document.createTextNode(` ${formatNodeLabel(extra.label, extra.node)}`));
+                subFocusItem.appendChild(subFocusOuter);
                 subFocusItem.onclick = () => {
                     closeContextMenu();
                     focusAndCenterOnNode(app, extra.node);
