@@ -12,7 +12,6 @@ import time
 import ctypes
 import asyncio
 import tempfile
-import subprocess
 from aiohttp import web
 try:
     import server
@@ -239,11 +238,15 @@ class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
 
 
 _prev_cpu_times = None
-_nvidia_smi_cache = {
+_nvml_cache = {
     "ts": 0.0,
     "gpu_pct": None,
     "temp_c": None,
     "gpu_watts": None,
+}
+_nvml_state = {
+    "initialized": False,
+    "missing": False,
 }
 
 
@@ -382,70 +385,58 @@ def _get_vram_metrics():
     return 0, 0.0, 0.0
 
 
-def _parse_smi_int(raw_val):
-    if raw_val is None:
-        return None
-    txt = raw_val.strip()
-    if not txt or "n/a" in txt.lower() or "not supported" in txt.lower():
-        return None
-    try:
-        return int(round(float(txt)))
-    except Exception:
-        return None
-
-
-def _get_nvidia_smi_metrics(force_refresh=False):
+def _get_nvml_metrics(force_refresh=False):
     now = time.monotonic()
-    if not force_refresh and (now - _nvidia_smi_cache["ts"]) < 1.0:
+    if not force_refresh and (now - _nvml_cache["ts"]) < 1.0:
         return (
-            _nvidia_smi_cache["gpu_pct"],
-            _nvidia_smi_cache["temp_c"],
-            _nvidia_smi_cache["gpu_watts"],
+            _nvml_cache["gpu_pct"],
+            _nvml_cache["temp_c"],
+            _nvml_cache["gpu_watts"],
         )
 
     gpu_pct = None
     temp_c = None
     gpu_watts = None
-    try:
-        cmd = [
-            "nvidia-smi",
-            "--query-gpu=utilization.gpu,temperature.gpu,power.draw",
-            "--format=csv,noheader,nounits",
-        ]
-        run_kwargs = {
-            "stdout": subprocess.PIPE,
-            "stderr": subprocess.DEVNULL,
-            "text": True,
-            "timeout": 0.8,
-        }
-        if os.name == "nt":
-            run_kwargs["creationflags"] = 0x08000000
-
-        proc = subprocess.run(cmd, **run_kwargs)
-        if proc.returncode == 0 and proc.stdout:
-            lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
-            if lines:
+    if not _nvml_state["missing"]:
+        try:
+            import pynvml
+        except ImportError:
+            _nvml_state["missing"] = True
+        except Exception:
+            pynvml = None
+        else:
+            try:
+                if not _nvml_state["initialized"]:
+                    pynvml.nvmlInit()
+                    _nvml_state["initialized"] = True
                 idx = 0
                 if torch is not None and torch.cuda.is_available():
                     try:
                         idx = int(torch.cuda.current_device())
                     except Exception:
                         idx = 0
-                line = lines[idx] if 0 <= idx < len(lines) else lines[0]
-                parts = [p.strip() for p in line.split(",")]
-                if len(parts) >= 1:
-                    gpu_pct = _parse_smi_int(parts[0])
-                if len(parts) >= 2:
-                    temp_c = _parse_smi_int(parts[1])
-                if len(parts) >= 3:
-                    gpu_watts = _parse_smi_int(parts[2])
-    except Exception:
-        pass
+                handle = pynvml.nvmlDeviceGetHandleByIndex(idx)
+                try:
+                    util = pynvml.nvmlDeviceGetUtilizationRates(handle)
+                    gpu_pct = int(round(float(util.gpu)))
+                except Exception:
+                    pass
+                try:
+                    temp_c = int(round(float(pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU))))
+                except Exception:
+                    pass
+                try:
+                    power_mw = pynvml.nvmlDeviceGetPowerUsage(handle)
+                    gpu_watts = int(round(float(power_mw) / 1000.0))
+                except Exception:
+                    pass
+            except Exception:
+                _nvml_state["initialized"] = False
 
-    _nvidia_smi_cache["ts"] = now
-    _nvidia_smi_cache["gpu_pct"] = gpu_pct
-    _nvidia_smi_cache["temp_c"] = temp_c
-    _nvidia_smi_cache["gpu_watts"] = gpu_watts
+    _nvml_cache["ts"] = now
+    _nvml_cache["gpu_pct"] = gpu_pct
+    _nvml_cache["temp_c"] = temp_c
+    _nvml_cache["gpu_watts"] = gpu_watts
     return gpu_pct, temp_c, gpu_watts
 
 
@@ -454,7 +445,7 @@ def _collect_hud_metrics(force_refresh=False):
     proc_ram_gb = _get_process_ram_gb()
     ram_pct, ram_used_gb, ram_total_gb = _get_ram_metrics()
     vram_pct, vram_used_gb, vram_total_gb = _get_vram_metrics()
-    gpu_pct, temp_c, gpu_watts = _get_nvidia_smi_metrics(force_refresh=force_refresh)
+    gpu_pct, temp_c, gpu_watts = _get_nvml_metrics(force_refresh=force_refresh)
 
     return {
         "cpu_pct": cpu_pct,
@@ -829,19 +820,6 @@ def _resolve_safe_feed_path(filename, subfolder="", media_type="output"):
     return resolved, None, 200
 
 
-def _open_path_in_explorer(target_path: str):
-    if os.name != "nt":
-        return {"ok": False, "error": "Open in Explorer is only supported on Windows."}, 501
-    norm_path = os.path.normpath(target_path)
-    if '"' in norm_path or "\x00" in norm_path or "\r" in norm_path or "\n" in norm_path:
-        return {"ok": False, "error": "Invalid path characters."}, 400
-    try:
-        subprocess.Popen(f'explorer /select,"{norm_path}"', shell=False)
-        return {"ok": True, "path": norm_path}, 200
-    except Exception as e:
-        return {"ok": False, "error": f"Failed to open Explorer: {e}"}, 500
-
-
 def _set_desktop_wallpaper(target_path: str):
     if os.name != "nt":
         return {"ok": False, "error": "Set as Desktop is only supported on Windows."}, 501
@@ -869,26 +847,6 @@ async def _parse_feed_request_json(request):
         return None, "Request body must be a JSON object."
     except Exception:
         return None, "Invalid JSON payload."
-
-
-async def handle_post_feed_open_in_explorer(request):
-    if os.name != "nt":
-        return web.json_response(
-            {"ok": False, "error": "Open in Explorer is only supported on Windows."},
-            status=501,
-        )
-    data, parse_err = await _parse_feed_request_json(request)
-    if parse_err:
-        return web.json_response({"ok": False, "error": parse_err}, status=400)
-    resolved, err, status = _resolve_safe_feed_path(
-        data.get("filename"),
-        data.get("subfolder", ""),
-        data.get("type", "output"),
-    )
-    if err:
-        return web.json_response({"ok": False, "error": err}, status=status)
-    payload, code = _open_path_in_explorer(resolved)
-    return web.json_response(payload, status=code)
 
 
 async def handle_post_feed_set_desktop(request):
@@ -1053,7 +1011,6 @@ try:
     routes.add_get("/ssg/hud/metrics", handle_get_hud_metrics)
     routes.add_post("/ssg/hud/purge", handle_post_hud_purge)
     routes.add_post("/ssg/purge_memory", handle_post_purge_memory)
-    routes.add_post("/ssg/feed/open_in_explorer", handle_post_feed_open_in_explorer)
     routes.add_post("/ssg/feed/set_desktop", handle_post_feed_set_desktop)
 
 except Exception as e:

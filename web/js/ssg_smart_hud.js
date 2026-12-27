@@ -2333,7 +2333,7 @@ function registerHudComfySettings(app) {
             category: ["SSG Suite", "Smart HUD", "Enable SSG Media Feed"],
             type: "boolean",
             defaultValue: false,
-            tooltip: "Replaces the need for an external feed with Pack 1's redesigned image + video feed featuring dock edges (bottom/top/left/right), smooth single-axis scrolling, hover video playback with audio control, lightbox previews, and Windows Explorer / Desktop wallpaper actions. Enabling this confirms you want to use it without accidentally covering another feed.",
+            tooltip: "Replaces the need for an external feed with Pack 1's redesigned image + video feed featuring dock edges (bottom/top/left/right), smooth single-axis scrolling, hover video playback with audio control, lightbox previews, and Windows Desktop wallpaper actions. Enabling this confirms you want to use it without accidentally covering another feed.",
             onChange(newVal) {
                 writeGlobalEnableFeedPref(newVal);
                 setMediaFeedEnabled(Boolean(newVal));

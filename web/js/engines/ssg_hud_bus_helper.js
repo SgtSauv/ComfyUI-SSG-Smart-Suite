@@ -483,9 +483,23 @@ export function refreshDispensaryDock(dockWrapper, app) {
             chip.setAttribute("aria-disabled", String(!unlocked));
             if (unlocked) {
                 chip.title = "Spawn The Big Red Button to cursor";
-                chip.onclick = (e) => {
+                chip.onclick = async (e) => {
                     e.stopPropagation();
-                    spawnPaletteNode(item.type, app, e);
+                    const clickEvent = { clientX: e.clientX, clientY: e.clientY };
+                    try {
+                        const res = await fetch("/ssg/brb/state", { cache: "no-store" });
+                        if (res.ok) {
+                            const data = await res.json();
+                            const isUnlocked = Boolean(data?.brb_manual_unlocked);
+                            const dropAnim = data?.dispensary_drop_animation === true;
+                            if (isUnlocked && dropAnim) {
+                                const detail = { handled: false, source: "dispensary" };
+                                window.dispatchEvent(new CustomEvent("ssg:brb_dispensary_drop", { detail }));
+                                if (detail.handled) return;
+                            }
+                        }
+                    } catch (_) {}
+                    spawnPaletteNode(item.type, app, clickEvent);
                 };
             } else {
                 chip.title = "Encrypted. See User Manual.";

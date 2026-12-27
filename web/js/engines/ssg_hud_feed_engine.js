@@ -32,7 +32,6 @@ const DEFAULT_SETTINGS = {
 const ICON_VIDEO = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><polygon points="4,2.5 13.5,8 4,13.5"></polygon></svg>`;
 const ICON_MUTED = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z"></path><path d="M11.5 6l3 4M14.5 6l-3 4"></path></svg>`;
 const ICON_UNMUTED = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z"></path><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5"></path><path d="M13.5 3.8a6 6 0 0 1 0 8.4"></path></svg>`;
-const ICON_FOLDER = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5h4.2l1.4 1.6H14v6.6H2z"></path></svg>`;
 const ICON_DESKTOP = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.8" width="12" height="8" rx="1"></rect><path d="M6 13.2h4M8 10.8v2.4"></path></svg>`;
 const ICON_GEAR = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"></circle><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"></path></svg>`;
 const ICON_AUTO_FOLLOW = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h8.5a2.5 2.5 0 0 1 0 5H7"></path><path d="M9 3.5l2 2-2 2"></path><circle cx="4" cy="10.5" r="1.1"></circle></svg>`;
@@ -147,26 +146,14 @@ export function extractMediaFromOutput(output, nodeId = null) {
     return found;
 }
 
+const COMPLETION_CHIME_DATA_URL = "data:audio/wav;base64,UklGRsQKAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAKAACAgIGBgYGAf359fX6AgoSFhYOBfnt5enx/g4aIiIaCfXl2dnl+g4iLi4iDfXdzc3Z8g4qOj4uFfXZxcHN6g4uQkY6HfnVvbXF4gouSlJGJf3Vta252gYuTlpOLgHVsaWtzf4uUmJaOgnVrZ2lxfYqVmpmQhHZrZWZue4mVm5qShnhsZmdueYeTmZmTh3puaGdteIWRmJmTiXxwaWhtd4OPlpiTin5ya2hsdoGNlZeUi390bGlsdYCLk5aUjIF2bmpsdH6JkpWUjYJ4b2ttc32HkJSTjYR5cWxtcnyGjpOTjoV7cm1tcnqEjZKTjoZ8dG5ucnmDi5GSjod+dXBucXmCipCSj4h/d3FvcXiAiY+Rj4mAeHJvcXd/h46Qj4mBeXNwcXd+hoyPjoqCe3RxcnZ9hYuPjoqDfHVycnZ8hIqOjoqEfXZzcnV7g4mNjouFfnhzc3V7goiMjYuGf3l0c3V6gYeLjYuGgHp1c3V6gIaKjIuHgXt2dHV5f4WKjIuHgnx3dHV5foSJi4uHgnx4dXV4fYOIi4uIg315dnZ4fYKHioqIg355dnZ4fIGGiYqIhH96d3Z4fIGFiYqIhIB7eHZ4e4CFiImIhYB8eHd4e3+Eh4mIhYF8eXd4e3+Dh4mIhYF9enh4en6DhoiIhoJ+enh4en6ChoiIhoJ+e3l4en2BhYeIhoN/e3l5en2BhIeHhoOAfHp5en2AhIaHhoSAfXp5enyAg4aHhoSAfXp5enx/g4WHhoSBfnt6enx/goWGhoSBfnt6enx+goSGhoSCf3x6enx+gYSGhoSCf3x7enx+gYOFhoWCf317e3t+gIOFhYWDgH17e3t9gIOEhYWDgH58e3t9gIKEhYWDgX58e3t9f4KEhYSDgX58e3x9f4GDhISDgX99fHx9f4GDhISDgX99fHx9foGDhISDgn99fHx9foCChISDgoB+fHx9foCCg4SDgoB+fXx9foCCg4SDgoB+fXx9foCBg4SDgoF/fXx9fn+Bg4ODgoF/fn19fn+BgoODgoF/fn19fn+BgoODgoGAfn19fX+AgoODg4GAfn19fX+AgoSDgoB+fX1/gYKCgH5+foGDhYSBfHh4e4GHi4uGfnZzdXyEjI6KgnlzdHqDio2JgXhzdHyGjY+Jf3RucHqHkpWPgnRqa3SDkZeThndsanKBj5aShndsanODkZiUhnRoZnCClJ2ZinZmYmp9kZ2cj3ppYml7jpycj3tqY2p8j5ybjnppYmh6j52ekn5qYWV2ipqelIJvZGZ0h5abk4JwZmh1iJabk4JwZWZ0h5edloVyZWVwg5Scl4h2aWZwgJCZlYh3amhxgZGZlYh3amdvgJCamIt5a2ZsfI2YmI19bmhteoqVlo19b2lue4uVlo19b2hseoqWmI+AcGhrd4eTl5GDdGtrdoSRlZCDdWxtdoWRlZCDdGtrdYSRlpKFdmxqc4GOlZOIeW5scn+Mk5GHenBtc3+Mk5GHem9scn6Mk5KJfHFscXyJkpKKfnJtcXuIkZKLf3NtcHqHkJKMgHRucHmGj5KMgXVvcHiEjpKNgndvcHiDjZGNg3hwcHeCjZGOhHlxcHaBjJGOhXpxcHWAi5COhntycHV/iZCPh3xzcHR+iI+PiH10cHR9h46PiH51cXR8ho6PiX92cXN7hY2PiYB3cnN7hYyOioF4cnN6hIyOioJ4c3N5g4uOi4N5c3N5goqOi4N6dHN4gYmNi4R7dHN4gIiNi4V8dXN3f4iMjIV9dnN3foeMjIZ+dnR2foaLjId+d3R2fYWLjId/eHR2fISKjIiAeXR2fISKjIiBeXV2e4OJi4iBenV2e4KJi4mCe3Z2eoGIi4mDe3Z2eoGHi4mDfHd2eYCHiomEfXd2eX+GiomEfXh2eX+FiomFfnh2eH6FiYmFf3l2eH6EiYmGf3l3eH2DiImGgHp3eH2DiImGgXt3eHyCh4mHgXt3eHyCh4mHgnx4eHuBhomHgnx4eHuBhoiHg315eHuAhYiHg315eHp/hYiHg355eHp/hIiHhH96eHp/hIeHhH96eHp+g4eHhYB7eHp+g4eHhYB7eXl9goaHhYB8eXl9goaHhYF8eXl9gYWHhYF9eXl8gYWHhoJ9enl8gIWHhoJ+enl8gISHhoJ+enl7gISGhoN+e3p7f4OGhoN/e3p7f4OGhoN/e3p7foOGhoSAfHp7foKFhoSAfHp7foKFhoSAfXp7foGFhoSBfXt7fYGEhoSBfXt7fYGEhoSBfnt7fYCEhYWCfnt7fYCDhYWCfnx7fICDhYWCf3x7fH+DhYWCf3x7fH+ChYWDf3x7fH+ChIWDgH17fH+ChIWDgH17fH6BhIWDgH17fH6BhIWDgX58fH6Bg4WDgX58fH6Bg4SEgX58fH2Ag4SEgX58fH2Ag4SEgn98fH2AgoSEgn99fH1/goSEgn99fH1/goSEgoB9fH1/goSEgoB9fH1/gYOEgoB+fH1/gYOEg4B+fH1+gYOEg4B+fX1+gYOEg4F+fX1+gIOEg4F/fX1+gIKDg4F/fX1+gIKDg4F/fX1+gIKDg4F/fX1+gIKDg4J/fn1+f4KDg4KAfn19f4GDg4KAfn19f4GDg4KAfn19f4GDg4KAfn19f4GCg4KAfn19f4GCg4KBf319foCCg4KBf319foCCg4KBf359foCCg4KBf359foCCg4KBf359foCBgoKBgH59foCBgoKBgH59fn+BgoKBgH5+fn+BgoKCgH5+fn+BgoKCgH9+fn+BgoKCgH9+fn+AgoKCgH9+fn+AgoKCgX9+fn+AgoKCgX9+fn+AgYKCgX9+fn+AgYKCgX9+fn6AgYKCgYB+fn6AgYKCgYB/fn5/gYKCgYB/fn5/gYKCgYB/fn5/gYKCgYB/fn5/gIKCgYB/fn5/gIGCgYB/fn5/gIGCgYB/fn5/gIGCgYF/fn5/gIGCgoF/f35/gIGCgoGAf35/gIGCgoGAf35/gIGCgoGAf35/gIGBgoGAf35/gIGBgoGAf35/f4CBgoGAf39/f4CBgYGAf39/f4CBgYGAf39/f4CBgYGAf39/f4CBgYGAf39/f4CBgYGBgH9/f4CBgYGBgH9/f4CBgYGBgH9/f4CBgYGBgH9/f4CBgYGBgH9/f4CAgYGBgH9/f4CAgYGBgH9/f3+AgYGBgH9/f3+AgYGBgH9/f3+AgYGBgIB/f3+AgYGBgIB/f3+AgYGBgIB/f3+AgYGBgIB/f3+AgYGBgYB/f3+AgYGBgYB/f3+AgIGBgYB/f3+AgIGBgYB/f3+AgIGBgYB/f3+AgIGBgYB/f3+AgIGBgYCAf3+AgIGBgYCAf39/gIGBgYCAf39/gIGBgYCAf39/gIGBgYCAf39/gICBgYCAf39/gICBgYCAf39/gICBgYCAf39/gICBgYGAf39/gICBgYGAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+
 function playCompletionChime() {
     try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        const now = ctx.currentTime;
-        [{ freq: 659.25, start: 0, dur: 0.14 }, { freq: 880, start: 0.1, dur: 0.22 }].forEach(({ freq, start, dur }) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(freq, now + start);
-            gain.gain.setValueAtTime(0.0001, now + start);
-            gain.gain.exponentialRampToValueAtTime(0.08, now + start + 0.02);
-            gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now + start);
-            osc.stop(now + start + dur + 0.02);
-        });
-        setTimeout(() => { try { ctx.close(); } catch (_) {} }, 500);
+        const audio = new Audio(COMPLETION_CHIME_DATA_URL);
+        audio.volume = 0.5;
+        const p = audio.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
     } catch (_) {}
 }
 
@@ -442,21 +429,10 @@ function buildCardElement(item) {
         card.appendChild(img);
     }
 
-    const actions = document.createElement("div");
-    actions.className = "ssg-feed-card-actions";
-
-    const expBtn = document.createElement("button");
-    expBtn.type = "button";
-    expBtn.className = "ssg-feed-card-act";
-    expBtn.title = "Open Location";
-    expBtn.innerHTML = ICON_FOLDER;
-    expBtn.onclick = (e) => {
-        e.stopPropagation();
-        runWindowsAction("/ssg/feed/open_in_explorer", item, "Opened file location");
-    };
-    actions.appendChild(expBtn);
-
     if (item.mediaType === "image") {
+        const actions = document.createElement("div");
+        actions.className = "ssg-feed-card-actions";
+
         const deskBtn = document.createElement("button");
         deskBtn.type = "button";
         deskBtn.className = "ssg-feed-card-act";
@@ -467,9 +443,9 @@ function buildCardElement(item) {
             runWindowsAction("/ssg/feed/set_desktop", item, "Desktop wallpaper updated");
         };
         actions.appendChild(deskBtn);
-    }
 
-    card.appendChild(actions);
+        card.appendChild(actions);
+    }
 
     card.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -999,14 +975,6 @@ function renderLightboxContent() {
     sep.className = "ssg-feed-lb-sep";
     sep.setAttribute("aria-hidden", "true");
     actionsRow.appendChild(sep);
-
-    const expBtn = document.createElement("button");
-    expBtn.type = "button";
-    expBtn.className = "ssg-feed-lb-btn";
-    expBtn.title = "Open Location";
-    expBtn.innerHTML = `${ICON_FOLDER}<span>Open</span>`;
-    expBtn.onclick = () => runWindowsAction("/ssg/feed/open_in_explorer", item, "Opened file location");
-    actionsRow.appendChild(expBtn);
 
     if (item.mediaType === "image") {
         const deskBtn = document.createElement("button");

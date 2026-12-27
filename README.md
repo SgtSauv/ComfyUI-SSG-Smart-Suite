@@ -1,4 +1,4 @@
-# SSG Smart Suite V4.5.1 for ComfyUI
+# SSG Smart Suite V4.5.2 for ComfyUI
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?logo=github)](https://github.com/SgtSauv/ComfyUI-SSG-Smart-Suite)
 [![Civitai](https://img.shields.io/badge/Civitai-Model_Page-0080FF?logo=civitai)](https://civitai.com/models/2889469/comfyui-ssg-smart-suite)
@@ -6,6 +6,15 @@
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Donate-orange?style=flat-square&logo=buy-me-a-coffee)](https://www.buymeacoffee.com/sgtsauv)
 
 > *"We build tools that tune the engine. We don't just repaint the chassis."*
+
+---
+
+## 🔧 What's New in V4.5.2
+
+* **Optional `nvidia-ml-py` GPU Telemetry:** Replaced `nvidia-smi` subprocess polling with optional `nvidia-ml-py` (`pynvml`) telemetry for Smart HUD GPU %, temperature, and wattage readouts. VRAM telemetry via `torch.cuda` continues to work even if `nvidia-ml-py` is not installed.
+* **Removed "Open in Explorer" Action:** Removed the feed's "Open in Explorer" button and `POST /ssg/feed/open_in_explorer` backend route (keeping **Set as Desktop** for images).
+* **Inline Base64 Completion Chime:** Replaced the Web Audio `AudioContext` chime generator with a lightweight inline base64-encoded WAV played via `Audio`.
+* **Registry Hygiene:** All three changes clear ComfyUI Registry `yara_scan` false-positive flags while keeping Pack 1 zero-dependency.
 
 ---
 
@@ -25,7 +34,7 @@
   * **Images + Videos & Smart Scrolling:** Captures newly generated outputs automatically along a single-axis smooth scroller (horizontal on `bottom`/`top` docks with newest on left; vertical on `left`/`right` docks with newest on top) plus **~15s smart idle snap-back** that never yanks scroll while hovering or browsing.
   * **Inline Hover Video Playback:** Video cards sit alongside images with a corner play badge and mute/unmute toggle (muted by default). Hovering **~0.5s** plays inline; leaving pauses in place without resetting playback position.
   * **Lightbox, Zoom & Pan:** Clicking any card opens a clean cyan-accented lightbox (`Left`/`Right` arrows step items, `Esc` closes) with **mouse-wheel zoom (`1x`–`8x`)**, **click-and-drag pan**, **double-click / `100%` reset**, and a persisted **`Auto-follow`** checkbox that cycles newly generated outputs live while open.
-  * **Windows Quick Actions:** Each item offers **Open Location** and **Set as Desktop** (images only), safely restricted to ComfyUI's `output` and `temp` folders.
+  * **Windows Quick Actions:** Each image offers **Set as Desktop**, safely restricted to ComfyUI's `output` and `temp` folders. *(The legacy **Open Location** / Explorer action was removed in V4.5.2.)*
   * **Feed Settings Modal (Gear Icon):** Compact modal persisting all preferences in browser storage:
     * **Display & Layout:** **Display Mode** (**`Overlay (Float)`** or **`Push (Resize)`**, default Overlay—Push docks into the active edge so ComfyUI shrinks to fit cleanly without covering the canvas), **Feed Size**, **Dock Edge** (`bottom` / `top` / `left` / `right`), and **Item Count Cap** (up to **`500`**).
     * **Filtering & Audio:** **Media Filter** (`All` / `Images Only` / `Videos Only`), **Video Audio Default** (muted/OFF), **Completion Chime** (OFF), and **Clear Feed**.
@@ -72,6 +81,8 @@ Every SSG node operates as an intelligent terminal:
 ## ⚡ Installation
 
 > **Tested ComfyUI Version Requirement:** Pack 1 (`v4.5.0`) has been tested and verified against **ComfyUI Core `0.50.0` (0.5x)** and **`comfyui_frontend_package` `1.62.3`**. If you are running older ComfyUI backend or frontend builds and encounter UI/HUD issues (such as halos, overlays, or persistence), please update to the current ComfyUI core and frontend package.
+
+> **Optional NVIDIA GPU Telemetry (`nvidia-ml-py`):** For full NVIDIA GPU telemetry readouts (**GPU %**, **temperature**, and **watts**) on the Smart HUD, install **`nvidia-ml-py`** (`pip install nvidia-ml-py`, replacing the deprecated `pynvml` package) in your ComfyUI Python environment. Without it, those three readouts gracefully stay blank/`None` while VRAM telemetry continues to work normally via `torch.cuda`.
 
 ### Option 1: ComfyUI-Manager (Recommended)
 1. Open **ComfyUI-Manager** inside ComfyUI.
@@ -198,7 +209,7 @@ Status indicators render across the Slot 0 banner and Command Deck:
 
 For complete technical specifications, schema generation tracking, and PyTorch runtime memory management, refer to the full manual:
 
-👉 **[SSG Smart Suite V4.5.0 System Architecture Manual](web/docs/manual.md)**
+👉 **[SSG Smart Suite V4.5.2 System Architecture Manual](web/docs/manual.md)**
 
 ---
 

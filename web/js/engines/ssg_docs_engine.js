@@ -839,6 +839,12 @@ export function closeDocsModal() {
     activeDocsModal = null;
 }
 
+if (typeof window !== "undefined") {
+    window.addEventListener("ssg:brb_close_docs_modal", () => {
+        closeDocsModal();
+    });
+}
+
 export function resolveSuiteDocTarget(rawHref, folder = "ComfyUI-SSG-Smart-Suite") {
     if (!rawHref || typeof rawHref !== "string") return null;
     const trimmed = rawHref.trim();
@@ -1845,7 +1851,9 @@ export async function openDocsModal(onTitleUpdate = null) {
                 }
                 if (manualId === "brb") {
                     try { localStorage.setItem("ssg_brb_unlocked", "true"); } catch (_) {}
-                    window.dispatchEvent(new Event("ssg:brb_unlocked"));
+                    window.dispatchEvent(new CustomEvent("ssg:brb_unlocked", {
+                        detail: { unlocked: true, source: "cipher_unlock" },
+                    }));
                 } else if (manualId === "casting_couch") {
                     window.dispatchEvent(new Event("ssg:casting_couch_unlocked"));
                 }

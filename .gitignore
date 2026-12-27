@@ -221,3 +221,6 @@ node.zip
 # Google Drive transient upload folders
 .tmp.driveupload/
 
+# Local Civitai copy-paste description HTML
+civitai_description.html
+
