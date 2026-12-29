@@ -1,4 +1,4 @@
-# SSG Smart Suite V4.5.3 for ComfyUI
+# SSG Smart Suite V4.5.4 for ComfyUI
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?logo=github)](https://github.com/SgtSauv/ComfyUI-SSG-Smart-Suite)
 [![Civitai](https://img.shields.io/badge/Civitai-Model_Page-0080FF?logo=civitai)](https://civitai.com/models/2889469/comfyui-ssg-smart-suite)
@@ -9,61 +9,9 @@
 
 ---
 
-## 🔒 What's New in V4.5.3
+## 🔧 What's New in V4.5.4
 
-* **XSS Hardening (`web/js/engines/ssg_docs_engine.js`):** Added strict URL scheme allowlists, attribute quote escaping, and safe escaping for API responses and error messages in the offline Docs Viewer Markdown renderer.
-* **Smart HUD DOM Escaping (`web/js/ssg_smart_hud.js`):** Replaced unsafe HTML interpolation with `textContent` and `createTextNode` DOM updates for safer rendering.
-
----
-
-## 🔧 What's New in V4.5.2
-
-* **Optional `nvidia-ml-py` GPU Telemetry:** Replaced `nvidia-smi` subprocess polling with optional `nvidia-ml-py` (`pynvml`) telemetry for Smart HUD GPU %, temperature, and wattage readouts. VRAM telemetry via `torch.cuda` continues to work even if `nvidia-ml-py` is not installed.
-* **Removed "Open in Explorer" Action:** Removed the feed's "Open in Explorer" button and `POST /ssg/feed/open_in_explorer` backend route (keeping **Set as Desktop** for images).
-* **Inline Base64 Completion Chime:** Replaced the Web Audio `AudioContext` chime generator with a lightweight inline base64-encoded WAV played via `Audio`.
-* **Registry Hygiene:** All three changes clear ComfyUI Registry `yara_scan` false-positive flags while keeping Pack 1 zero-dependency.
-
----
-
-## 🔧 What's New in V4.5.1
-
-* **Quick Patch:** Fixed a cache-key collision bug in **SSG Smart Vault** when running multiple vaults in the same workflow (each vault now keeps its own isolated `vault_id`), and added a couple minor tweaks to the **Smart HUD Docs Viewer** (collapsible NetHub Matrix card support, centered/responsive image handling, and wider desktop modal sizing).
-
----
-
-## 🚀 What's New in V4.5.0
-
-> **Ready for Pack 2:** **Version 4.5.0** brings **`ComfyUI-SSG-Smart-Suite` (Pack 1)** fully in line for the upcoming **`ComfyUI-SSG-Smart-Modules` (Pack 2)** release—adding multi-tab isolation, live hardware telemetry, upgraded HUD controls, and unified bypass handling while remaining clean and standalone on Pack 1.
-
-### Command Deck & Smart HUD Upgrades
-* **Redesigned Execution Timer Bezel (Feed + Centered Timer + Purge):** Rebuilt the HUD timer bar into a symmetric 3-column grid: **Left** holds the **`FEED`** button + adjacent **Gear** settings icon, **Center** keeps the cyan execution timer strictly centered, and **Right** moves the gray **`PURGE`** label and slimmed **`[ V | + | R ]`** memory purge capsule (still releasing cached Pack 2 segmenter models when installed). Removed the legacy model-family readout and HUD model taxonomy completely.
-* **Opt-In Native SSG Media Feed:** Added a new ComfyUI setting (**Settings → SSG Suite → Smart HUD → Enable SSG Media Feed**, default **`OFF`**) so Pack 1 never covers another feed by accident. When disabled, the **`FEED`** button remains visible on the HUD in a dimmed state with a clear tooltip pointing to Settings.
-  * **Images + Videos & Smart Scrolling:** Captures newly generated outputs automatically along a single-axis smooth scroller (horizontal on `bottom`/`top` docks with newest on left; vertical on `left`/`right` docks with newest on top) plus **~15s smart idle snap-back** that never yanks scroll while hovering or browsing.
-  * **Inline Hover Video Playback:** Video cards sit alongside images with a corner play badge and mute/unmute toggle (muted by default). Hovering **~0.5s** plays inline; leaving pauses in place without resetting playback position.
-  * **Lightbox, Zoom & Pan:** Clicking any card opens a clean cyan-accented lightbox (`Left`/`Right` arrows step items, `Esc` closes) with **mouse-wheel zoom (`1x`–`8x`)**, **click-and-drag pan**, **double-click / `100%` reset**, and a persisted **`Auto-follow`** checkbox that cycles newly generated outputs live while open.
-  * **Windows Quick Actions:** Each image offers **Set as Desktop**, safely restricted to ComfyUI's `output` and `temp` folders. *(The legacy **Open Location** / Explorer action was removed in V4.5.2.)*
-  * **Feed Settings Modal (Gear Icon):** Compact modal persisting all preferences in browser storage:
-    * **Display & Layout:** **Display Mode** (**`Overlay (Float)`** or **`Push (Resize)`**, default Overlay—Push docks into the active edge so ComfyUI shrinks to fit cleanly without covering the canvas), **Feed Size**, **Dock Edge** (`bottom` / `top` / `left` / `right`), and **Item Count Cap** (up to **`500`**).
-    * **Filtering & Audio:** **Media Filter** (`All` / `Images Only` / `Videos Only`), **Video Audio Default** (muted/OFF), **Completion Chime** (OFF), and **Clear Feed**.
-    * **Compact Title Bar:** Shows a live item count badge only (no redundant `"SSG FEED"` label) alongside **Gear**, **CLR**, and **Close**.
-* **`D` Dispensary Dock Toggle, Condensed Layout & Viewport Clamping:** Replaced the legacy header search popover with a **`D`** toggle (saved per workflow), tightened vertical row/category spacing (`max-height: 84vh`), and added automatic bottom-up viewport clamping so expanding docks never clip off-screen.
-* **3×3 / 4×3 Dispensary Expansion & Locked 12th Slot:** Pack 1 always exposes the 3×3 core grid (9 foundational nodes, including **SSG Smart Socket**). Installing **Pack 2** expands the dock to 4×3, adding **`Model Aud.`**, **`LoRA Aud.`**, and the locked **`🔒 ???`** 12th slot (currently corrupted and locked—find a way to unlock it).
-* **`%` Live Hardware Telemetry Meters:** Toggleable 5-cell **CPU / RAM / GPU / VRAM / TEMP** bar with click-to-cycle units (`%`/`GB`, `%`/`W`, `°C`/`°F`) and calibrated cyan/orange/red load thresholds (cyan ≤ 89%, orange 90–96%, red 97%+).
-* **`A` Smart Assistant Toggle (Pack 2 Only):** Shows the **`A`** wireless Smart Assistant toggle only when Pack 2 (`ComfyUI-SSG-Smart-Modules`) is installed; hidden and inactive on Pack 1 standalone.
-* **`Ctrl + Alt + Shift` `MASTER RESET` (Pack 2 Only):** While holding **`Ctrl + Alt + Shift`**, swaps the `PURGE` cluster into a pulsing red **`MASTER RESET`** button (with styled confirmation dialog) only when Pack 2 (`ComfyUI-SSG-Smart-Modules`) is installed; hidden and inactive on Pack 1 standalone.
-* **Name-Only Controls, Bypass Overlays & Context Menu:** Row actions trigger strictly on the module name (clicking empty row space does nothing): **`Click`** toggles the pulsing cyan halo (visible over nodes in both Vue Nodes 2.0 and Classic mode, including subgraph link badges), **`Ctrl+Click`** toggles **Bypass Module** (soft bypass), and **`Ctrl+Alt+Click`** toggles **Bypass Socket** (hard bypass). Bypassed rows show a centered full-row red **`HARD BYPASSED`** or orange **`SOFT BYPASSED`** overlay with color-preserving dimming so pills and bus lane hues remain legible. Right-click menus provide **`Rename Module`**, **`Bypass Module`** (`Ctrl+Click`), **`Bypass Socket`** (`Ctrl+Alt+Click`), **`Focus Socket`**, and **`Focus Module`**.
-* **Per-Lane Bus Colors (`B0`–`B5`), Row Trim & Pipeline Ordering:** Compact **`310px`** HUD width with **`#nodeId`** labels, borderless dim-translucent bus lane pills (**Slate, Cyan, Mint, Lavender, Pale Rose, Muted Yellow**) matching companion modals with a prominent orange collision warning, upstream → downstream topological **pipeline ordering** (across links, Pipe/Router→Satellite hops, Gate loops, and subgraphs), and a minimal **`6px` grip handle** for per-category drag-and-drop reordering (with a right-click option to reset to pipeline order).
-* **Draggable Floating Badge & Suite Settings:** Upgraded the floating **`SSG HUD`** toggle into a draggable, viewport-clamped tactical badge with persistent coordinates and double-click reset. Added **Always Show HUD** and a customizable **HUD Shortcut** under **Settings → SSG Suite**.
-* **Modular HUD Architecture:** Split `web/js/ssg_smart_hud.js` into dedicated engine modules for styles, Master Reset, and hardware meters.
-
-### Canvas Isolation, Stability & Bug Fixes (Since v4.0.0)
-* **Tab-Isolated Refreshes:** Each open workflow tab keeps its own separate Pipe, Socket, and HUD state and batches cold-start / tab-switch updates into a single clean pass to eliminate cross-tab bleed and redraw flicker.
-* **Per-Workflow HUD State Persistence:** Workflow-scoped HUD settings (open state, panel position, collapsed categories, custom row order, node IDs, meters, and dispensary visibility) save right inside each workflow—surviving refreshes, cold starts, and multi-tab switches—while global preferences (floating toggle pill position, media feed settings, etc.) remain in browser storage.
-* **Spawn/Clone Pin & Slot Reset Fixes:** Fixed missing `SSG_0` parking-dot (`◦`) pin rendering on spawn, clone, and configure, cleared stale slots/button labels on clone, and fixed an output-count typo across **Smart Gate**, **Smart Vault**, **Smart Pipe**, and **Smart Router**.
-* **Nodes 2.0 Compatibility & Load Guards:** Updated **Smart Pipe** and **Smart Socket** to use null-safe link lookups, silencing deprecation warnings and fixing workflow-load crashes on newer ComfyUI builds.
-* **Deterministic Smart Router Bank Switching:** Switching between Bank A and Bank B now parks inactive-bank sockets before waking active-bank sockets and updates bus state consistently across every transition.
-* **Windows Detached-Console Guard:** Added a startup stdio guard to prevent crashes when ComfyUI runs detached without an attached console window.
-* **Docs Viewer & Portable Path Fixes:** Improved the offline Docs Viewer Markdown renderer for fenced code blocks, inline code, and nested lists; synced portable `user/ssg_suite` path resolution with lazy directory creation and persistent floating badge coordinates.
+* **Smart Gate & Subgraph ID Collision Fixes (`web/js/ssg_extension_entry.js`):** Scoped quarantine tracking strictly to full execution IDs and stopped subgraph nodes from overwriting top-level entries in `graphNodeByExecutionId` during `graphToPrompt` flattening.
 
 ---
 
@@ -237,3 +185,58 @@ Created by **SgtSauv**
 If you find these nodes helpful and want to support continued development:
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Donate-orange?style=for-the-badge&logo=buy-me-a-coffee)](https://www.buymeacoffee.com/sgtsauv)
+
+---
+
+## 📜 Version History
+
+### v4.5.4 (2026-12-28)
+* **Smart Gate full-ID subgraph fix (`web/js/ssg_extension_entry.js`):** Removed the 5 bare short-ID (`String(graphNode.id)` / `String(candNode.id)` / `String(candGraphNode.id)`) insertions into `quarantinedNodeIds` across bypassed relay/return marking, downstream/upstream contagion walks, and socket quarantine, and simplified the primary flattening loop check to `quarantinedNodeIds.has(nodeId)`. This prevents colliding top-level nodes from being mistakenly quarantined when subgraph nodes share the same numeric ID.
+* **Subgraph map collision fix (`web/js/ssg_extension_entry.js`, line 350):** Removed `graphNodeByExecutionId.set(localId, n)` inside `collectNodes()` so subgraph nodes can no longer overwrite top-level node entries in `graphNodeByExecutionId` during `graphToPrompt` flattening.
+
+### v4.5.3
+* **XSS Hardening (`web/js/engines/ssg_docs_engine.js`):** Added strict URL scheme allowlists, attribute quote escaping, and safe escaping for API responses and error messages in the offline Docs Viewer Markdown renderer.
+* **Smart HUD DOM Escaping (`web/js/ssg_smart_hud.js`):** Replaced unsafe HTML interpolation with `textContent` and `createTextNode` DOM updates for safer rendering.
+
+### v4.5.2
+* **Optional `nvidia-ml-py` GPU Telemetry:** Replaced `nvidia-smi` subprocess polling with optional `nvidia-ml-py` (`pynvml`) telemetry for Smart HUD GPU %, temperature, and wattage readouts. VRAM telemetry via `torch.cuda` continues to work even if `nvidia-ml-py` is not installed.
+* **Removed "Open in Explorer" Action:** Removed the feed's "Open in Explorer" button and `POST /ssg/feed/open_in_explorer` backend route (keeping **Set as Desktop** for images).
+* **Inline Base64 Completion Chime:** Replaced the Web Audio `AudioContext` chime generator with a lightweight inline base64-encoded WAV played via `Audio`.
+* **Registry Hygiene:** All three changes clear ComfyUI Registry `yara_scan` false-positive flags while keeping Pack 1 zero-dependency.
+
+### v4.5.1
+* **Quick Patch:** Fixed a cache-key collision bug in **SSG Smart Vault** when running multiple vaults in the same workflow (each vault now keeps its own isolated `vault_id`), and added a couple minor tweaks to the **Smart HUD Docs Viewer** (collapsible NetHub Matrix card support, centered/responsive image handling, and wider desktop modal sizing).
+
+### v4.5.0
+
+> **Ready for Pack 2:** **Version 4.5.0** brings **`ComfyUI-SSG-Smart-Suite` (Pack 1)** fully in line for the upcoming **`ComfyUI-SSG-Smart-Modules` (Pack 2)** release—adding multi-tab isolation, live hardware telemetry, upgraded HUD controls, and unified bypass handling while remaining clean and standalone on Pack 1.
+
+#### Command Deck & Smart HUD Upgrades
+* **Redesigned Execution Timer Bezel (Feed + Centered Timer + Purge):** Rebuilt the HUD timer bar into a symmetric 3-column grid: **Left** holds the **`FEED`** button + adjacent **Gear** settings icon, **Center** keeps the cyan execution timer strictly centered, and **Right** moves the gray **`PURGE`** label and slimmed **`[ V | + | R ]`** memory purge capsule (still releasing cached Pack 2 segmenter models when installed). Removed the legacy model-family readout and HUD model taxonomy completely.
+* **Opt-In Native SSG Media Feed:** Added a new ComfyUI setting (**Settings → SSG Suite → Smart HUD → Enable SSG Media Feed**, default **`OFF`**) so Pack 1 never covers another feed by accident. When disabled, the **`FEED`** button remains visible on the HUD in a dimmed state with a clear tooltip pointing to Settings.
+  * **Images + Videos & Smart Scrolling:** Captures newly generated outputs automatically along a single-axis smooth scroller (horizontal on `bottom`/`top` docks with newest on left; vertical on `left`/`right` docks with newest on top) plus **~15s smart idle snap-back** that never yanks scroll while hovering or browsing.
+  * **Inline Hover Video Playback:** Video cards sit alongside images with a corner play badge and mute/unmute toggle (muted by default). Hovering **~0.5s** plays inline; leaving pauses in place without resetting playback position.
+  * **Lightbox, Zoom & Pan:** Clicking any card opens a clean cyan-accented lightbox (`Left`/`Right` arrows step items, `Esc` closes) with **mouse-wheel zoom (`1x`–`8x`)**, **click-and-drag pan**, **double-click / `100%` reset**, and a persisted **`Auto-follow`** checkbox that cycles newly generated outputs live while open.
+  * **Windows Quick Actions:** Each image offers **Set as Desktop**, safely restricted to ComfyUI's `output` and `temp` folders. *(The legacy **Open Location** / Explorer action was removed in V4.5.2.)*
+  * **Feed Settings Modal (Gear Icon):** Compact modal persisting all preferences in browser storage:
+    * **Display & Layout:** **Display Mode** (**`Overlay (Float)`** or **`Push (Resize)`**, default Overlay—Push docks into the active edge so ComfyUI shrinks to fit cleanly without covering the canvas), **Feed Size**, **Dock Edge** (`bottom` / `top` / `left` / `right`), and **Item Count Cap** (up to **`500`**).
+    * **Filtering & Audio:** **Media Filter** (`All` / `Images Only` / `Videos Only`), **Video Audio Default** (muted/OFF), **Completion Chime** (OFF), and **Clear Feed**.
+    * **Compact Title Bar:** Shows a live item count badge only (no redundant `"SSG FEED"` label) alongside **Gear**, **CLR**, and **Close**.
+* **`D` Dispensary Dock Toggle, Condensed Layout & Viewport Clamping:** Replaced the legacy header search popover with a **`D`** toggle (saved per workflow), tightened vertical row/category spacing (`max-height: 84vh`), and added automatic bottom-up viewport clamping so expanding docks never clip off-screen.
+* **3×3 / 4×3 Dispensary Expansion & Locked 12th Slot:** Pack 1 always exposes the 3×3 core grid (9 foundational nodes, including **SSG Smart Socket**). Installing **Pack 2** expands the dock to 4×3, adding **`Model Aud.`**, **`LoRA Aud.`**, and the locked **`🔒 ???`** 12th slot (currently corrupted and locked—find a way to unlock it).
+* **`%` Live Hardware Telemetry Meters:** Toggleable 5-cell **CPU / RAM / GPU / VRAM / TEMP** bar with click-to-cycle units (`%`/`GB`, `%`/`W`, `°C`/`°F`) and calibrated cyan/orange/red load thresholds (cyan ≤ 89%, orange 90–96%, red 97%+).
+* **`A` Smart Assistant Toggle (Pack 2 Only):** Shows the **`A`** wireless Smart Assistant toggle only when Pack 2 (`ComfyUI-SSG-Smart-Modules`) is installed; hidden and inactive on Pack 1 standalone.
+* **`Ctrl + Alt + Shift` `MASTER RESET` (Pack 2 Only):** While holding **`Ctrl + Alt + Shift`**, swaps the `PURGE` cluster into a pulsing red **`MASTER RESET`** button (with styled confirmation dialog) only when Pack 2 (`ComfyUI-SSG-Smart-Modules`) is installed; hidden and inactive on Pack 1 standalone.
+* **Name-Only Controls, Bypass Overlays & Context Menu:** Row actions trigger strictly on the module name (clicking empty row space does nothing): **`Click`** toggles the pulsing cyan halo (visible over nodes in both Vue Nodes 2.0 and Classic mode, including subgraph link badges), **`Ctrl+Click`** toggles **Bypass Module** (soft bypass), and **`Ctrl+Alt+Click`** toggles **Bypass Socket** (hard bypass). Bypassed rows show a centered full-row red **`HARD BYPASSED`** or orange **`SOFT BYPASSED`** overlay with color-preserving dimming so pills and bus lane hues remain legible. Right-click menus provide **`Rename Module`**, **`Bypass Module`** (`Ctrl+Click`), **`Bypass Socket`** (`Ctrl+Alt+Click`), **`Focus Socket`**, and **`Focus Module`**.
+* **Per-Lane Bus Colors (`B0`–`B5`), Row Trim & Pipeline Ordering:** Compact **`310px`** HUD width with **`#nodeId`** labels, borderless dim-translucent bus lane pills (**Slate, Cyan, Mint, Lavender, Pale Rose, Muted Yellow**) matching companion modals with a prominent orange collision warning, upstream → downstream topological **pipeline ordering** (across links, Pipe/Router→Satellite hops, Gate loops, and subgraphs), and a minimal **`6px` grip handle** for per-category drag-and-drop reordering (with a right-click option to reset to pipeline order).
+* **Draggable Floating Badge & Suite Settings:** Upgraded the floating **`SSG HUD`** toggle into a draggable, viewport-clamped tactical badge with persistent coordinates and double-click reset. Added **Always Show HUD** and a customizable **HUD Shortcut** under **Settings → SSG Suite**.
+* **Modular HUD Architecture:** Split `web/js/ssg_smart_hud.js` into dedicated engine modules for styles, Master Reset, and hardware meters.
+
+#### Canvas Isolation, Stability & Bug Fixes (Since v4.0.0)
+* **Tab-Isolated Refreshes:** Each open workflow tab keeps its own separate Pipe, Socket, and HUD state and batches cold-start / tab-switch updates into a single clean pass to eliminate cross-tab bleed and redraw flicker.
+* **Per-Workflow HUD State Persistence:** Workflow-scoped HUD settings (open state, panel position, collapsed categories, custom row order, node IDs, meters, and dispensary visibility) save right inside each workflow—surviving refreshes, cold starts, and multi-tab switches—while global preferences (floating toggle pill position, media feed settings, etc.) remain in browser storage.
+* **Spawn/Clone Pin & Slot Reset Fixes:** Fixed missing `SSG_0` parking-dot (`◦`) pin rendering on spawn, clone, and configure, cleared stale slots/button labels on clone, and fixed an output-count typo across **Smart Gate**, **Smart Vault**, **Smart Pipe**, and **Smart Router**.
+* **Nodes 2.0 Compatibility & Load Guards:** Updated **Smart Pipe** and **Smart Socket** to use null-safe link lookups, silencing deprecation warnings and fixing workflow-load crashes on newer ComfyUI builds.
+* **Deterministic Smart Router Bank Switching:** Switching between Bank A and Bank B now parks inactive-bank sockets before waking active-bank sockets and updates bus state consistently across every transition.
+* **Windows Detached-Console Guard:** Added a startup stdio guard to prevent crashes when ComfyUI runs detached without an attached console window.
+* **Docs Viewer & Portable Path Fixes:** Improved the offline Docs Viewer Markdown renderer for fenced code blocks, inline code, and nested lists; synced portable `user/ssg_suite` path resolution with lazy directory creation and persistent floating badge coordinates.

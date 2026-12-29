@@ -347,7 +347,6 @@ app.graphToPrompt = async function() {
             allGraphNodes.push(n);
             executionIdByNode.set(n, executionId);
             graphNodeByExecutionId.set(executionId, n);
-            graphNodeByExecutionId.set(localId, n);
 
             const sub = n?.subgraph || n?.inner_graph;
             if (sub) {
@@ -405,7 +404,6 @@ app.graphToPrompt = async function() {
                 if (bypassedGateChannels.has(baseChan) || bypassedGateChannels.has(chan)) {
                     bypassedRelayNodes.push({ graphNode, executionId: nodeId });
                     quarantinedNodeIds.add(nodeId);
-                    quarantinedNodeIds.add(String(graphNode.id));
                 }
             } else if (graphNode.type === "SSGSmartGateReturn") {
                 const chan = extractChannelName(output[nodeId], graphNode);
@@ -413,7 +411,6 @@ app.graphToPrompt = async function() {
                 if (bypassedGateChannels.has(baseChan) || bypassedGateChannels.has(chan)) {
                     bypassedReturnNodes.push({ graphNode, executionId: nodeId });
                     quarantinedNodeIds.add(nodeId);
-                    quarantinedNodeIds.add(String(graphNode.id));
                 }
             }
         }
@@ -439,7 +436,6 @@ app.graphToPrompt = async function() {
 
                                     if (!quarantinedNodeIds.has(candExecId)) {
                                         quarantinedNodeIds.add(candExecId);
-                                        quarantinedNodeIds.add(String(candNode.id));
                                         walkDownstreamContagion(candNode);
                                     }
                                 }
@@ -471,7 +467,6 @@ app.graphToPrompt = async function() {
 
                                 if (!quarantinedNodeIds.has(candExecId)) {
                                     quarantinedNodeIds.add(candExecId);
-                                    quarantinedNodeIds.add(String(candNode.id));
                                     walkUpstreamContagion(candNode);
                                 }
                             }
@@ -499,7 +494,6 @@ app.graphToPrompt = async function() {
 
             if (targetSock && quarantinedSocketChannels.has(targetSock)) {
                 quarantinedNodeIds.add(candidateId);
-                if (candGraphNode) quarantinedNodeIds.add(String(candGraphNode.id));
             }
         }
 
@@ -518,7 +512,7 @@ app.graphToPrompt = async function() {
         if (!graphNode) continue;
 
         const nodeId = executionIdByNode.get(graphNode) || String(graphNode.id);
-        if (quarantinedNodeIds.has(nodeId) || quarantinedNodeIds.has(String(graphNode.id))) {
+        if (quarantinedNodeIds.has(nodeId)) {
             continue;
         }
 
