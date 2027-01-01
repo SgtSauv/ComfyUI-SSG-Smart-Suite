@@ -734,13 +734,15 @@ async def handle_post_purge_memory(request):
 
 
 _FEED_ALLOWED_TYPES = ("output", "temp")
+_FEED_REPORT_ALLOWED_TYPES = ("output", "temp", "input")
+_FEED_REPORT_MAX_BYTES = 512 * 1024
 _FEED_ALLOWED_IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff"
 }
 
 
 def _resolve_comfy_media_dir(media_type: str):
-    """Resolve ComfyUI's output or temp directory without external dependencies."""
+    """Resolve ComfyUI's output, temp, or input directory without external dependencies."""
     fp = folder_paths
     if fp is None:
         try:
@@ -756,6 +758,15 @@ def _resolve_comfy_media_dir(media_type: str):
                 if cand:
                     return os.path.realpath(os.path.abspath(str(cand)))
             attr = getattr(fp, "temp_directory", None)
+            if attr:
+                return os.path.realpath(os.path.abspath(str(attr)))
+        elif media_type == "input":
+            fn = getattr(fp, "get_input_directory", None)
+            if callable(fn):
+                cand = fn()
+                if cand:
+                    return os.path.realpath(os.path.abspath(str(cand)))
+            attr = getattr(fp, "input_directory", None)
             if attr:
                 return os.path.realpath(os.path.abspath(str(attr)))
         else:
@@ -847,6 +858,89 @@ async def _parse_feed_request_json(request):
         return None, "Request body must be a JSON object."
     except Exception:
         return None, "Invalid JSON payload."
+
+
+def _resolve_safe_feed_report_path(filename, subfolder="", media_type="output"):
+    """Resolve a matching <stem>.txt sidecar strictly inside output, temp, or input."""
+    if not isinstance(filename, str) or not filename.strip():
+        return None, None, "Missing filename.", 400
+    raw_name = filename.strip()
+    if "\x00" in raw_name or "\r" in raw_name or "\n" in raw_name:
+        return None, None, "Invalid characters in filename.", 400
+    if os.path.isabs(raw_name) or raw_name.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw_name):
+        return None, None, "Absolute paths are not allowed.", 403
+
+    raw_sub = ""
+    if subfolder is not None:
+        if not isinstance(subfolder, str):
+            return None, None, "Invalid subfolder.", 400
+        raw_sub = subfolder.strip()
+        if "\x00" in raw_sub or "\r" in raw_sub or "\n" in raw_sub:
+            return None, None, "Invalid characters in subfolder.", 400
+        if raw_sub and (os.path.isabs(raw_sub) or raw_sub.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw_sub)):
+            return None, None, "Absolute subfolder paths are not allowed.", 403
+
+    clean_type = str(media_type or "output").strip().lower()
+    if clean_type not in _FEED_REPORT_ALLOWED_TYPES:
+        return None, None, "Invalid media type. Allowed: output, temp, input.", 403
+
+    stem, _ = os.path.splitext(raw_name)
+    if not stem or stem in (".", ".."):
+        return None, None, "Invalid filename stem.", 400
+    sidecar_rel = f"{stem}.txt"
+
+    base_dir = _resolve_comfy_media_dir(clean_type)
+    if not base_dir or not os.path.isdir(base_dir):
+        return None, None, f"ComfyUI {clean_type} directory is unavailable.", 500
+
+    joined = os.path.join(base_dir, raw_sub, sidecar_rel) if raw_sub else os.path.join(base_dir, sidecar_rel)
+    resolved = os.path.realpath(os.path.abspath(joined))
+
+    try:
+        common = os.path.commonpath([base_dir, resolved])
+    except ValueError:
+        return None, None, "Path outside allowed ComfyUI directories.", 403
+
+    if os.path.normcase(common) != os.path.normcase(base_dir):
+        return None, None, "Path outside allowed ComfyUI directories.", 403
+    if os.path.normcase(resolved) == os.path.normcase(base_dir):
+        return None, None, "Target path must be a file.", 400
+    if os.path.splitext(resolved)[1].lower() != ".txt":
+        return None, None, "Only .txt sidecar reports are allowed.", 403
+    if not os.path.isfile(resolved):
+        return None, None, None, 200
+
+    return resolved, os.path.basename(resolved), None, 200
+
+
+async def handle_get_feed_report(request):
+    query = request.rel_url.query
+    resolved, sidecar_name, err, status = _resolve_safe_feed_report_path(
+        query.get("filename"),
+        query.get("subfolder", ""),
+        query.get("type", "output"),
+    )
+    if err:
+        return web.json_response({"ok": False, "has_report": False, "error": err}, status=status)
+    if not resolved:
+        return web.json_response({"ok": True, "has_report": False})
+    try:
+        with open(resolved, "rb") as f:
+            raw = f.read(_FEED_REPORT_MAX_BYTES + 1)
+        truncated = len(raw) > _FEED_REPORT_MAX_BYTES
+        if truncated:
+            raw = raw[:_FEED_REPORT_MAX_BYTES]
+        text = raw.decode("utf-8", errors="replace")
+        if truncated:
+            text += "\n\n[Truncated at 512 KB]"
+        return web.json_response({
+            "ok": True,
+            "has_report": True,
+            "filename": sidecar_name,
+            "text": text,
+        })
+    except Exception as e:
+        return web.json_response({"ok": False, "has_report": False, "error": str(e)}, status=500)
 
 
 async def handle_post_feed_set_desktop(request):
@@ -1011,6 +1105,7 @@ try:
     routes.add_get("/ssg/hud/metrics", handle_get_hud_metrics)
     routes.add_post("/ssg/hud/purge", handle_post_hud_purge)
     routes.add_post("/ssg/purge_memory", handle_post_purge_memory)
+    routes.add_get("/ssg/feed/report", handle_get_feed_report)
     routes.add_post("/ssg/feed/set_desktop", handle_post_feed_set_desktop)
 
 except Exception as e:

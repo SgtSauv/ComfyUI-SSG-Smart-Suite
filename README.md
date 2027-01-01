@@ -1,4 +1,4 @@
-# SSG Smart Suite V4.5.4 for ComfyUI
+# SSG Smart Suite V4.5.5 for ComfyUI
 
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?logo=github)](https://github.com/SgtSauv/ComfyUI-SSG-Smart-Suite)
 [![Civitai](https://img.shields.io/badge/Civitai-Model_Page-0080FF?logo=civitai)](https://civitai.com/models/2889469/comfyui-ssg-smart-suite)
@@ -9,9 +9,10 @@
 
 ---
 
-## 🔧 What's New in V4.5.4
+## 🔧 What's New in V4.5.5
 
-* **Smart Gate & Subgraph ID Collision Fixes (`web/js/ssg_extension_entry.js`):** Scoped quarantine tracking strictly to full execution IDs and stopped subgraph nodes from overwriting top-level entries in `graphNodeByExecutionId` during `graphToPrompt` flattening.
+* **Media Feed Split-Pane Report Viewer:** Added a persisted **`Report: ON/OFF`** split-pane toggle to the Media Feed lightbox to inspect matching `.txt` sidecar reports alongside generated outputs (automatically hidden when no sidecar file exists).
+* **Dispensary Companion State Sync Fix:** Corrected the backend status endpoint path used when checking optional Pack 2 dispensary slot state, eliminating spurious 404 console errors.
 
 ---
 
@@ -189,6 +190,10 @@ If you find these nodes helpful and want to support continued development:
 ---
 
 ## 📜 Version History
+
+### v4.5.5
+* **Media Feed Split-Pane Report Viewer (`__init__.py`, `web/js/engines/ssg_hud_feed_engine.js`, `web/js/engines/ssg_hud_feed_styles.js`):** Added a path-clamped `GET /ssg/feed/report` endpoint (strictly scoped to ComfyUI's `output`, `temp`, and `input` directories for `.txt` sidecar files with a 512 KB read cap) and a persisted **`Report: ON/OFF`** split-pane toggle inside the Media Feed lightbox. Renders sidecar report text safely via `textContent` in a responsive side-by-side desktop / stacked mobile layout, resets zoom cleanly on layout toggle, and automatically hides the button when an output has no matching `.txt` sidecar.
+* **Dispensary Companion State Sync Fix (`web/js/engines/ssg_hud_bus_helper.js`):** Fixed the backend API path prefix used when probing optional Pack 2 dispensary slot unlock status, preventing 404 console errors.
 
 ### v4.5.4 (2026-12-28)
 * **Smart Gate full-ID subgraph fix (`web/js/ssg_extension_entry.js`):** Removed the 5 bare short-ID (`String(graphNode.id)` / `String(candNode.id)` / `String(candGraphNode.id)`) insertions into `quarantinedNodeIds` across bypassed relay/return marking, downstream/upstream contagion walks, and socket quarantine, and simplified the primary flattening loop check to `quarantinedNodeIds.has(nodeId)`. This prevents colliding top-level nodes from being mistakenly quarantined when subgraph nodes share the same numeric ID.

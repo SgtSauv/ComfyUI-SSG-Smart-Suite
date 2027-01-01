@@ -26,7 +26,8 @@ const DEFAULT_SETTINGS = {
     sourceFilter: "all",
     videoAudioDefault: false,
     completionChime: false,
-    autoFollow: false
+    autoFollow: false,
+    showReport: false
 };
 
 const ICON_VIDEO = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><polygon points="4,2.5 13.5,8 4,13.5"></polygon></svg>`;
@@ -35,6 +36,7 @@ const ICON_UNMUTED = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor"
 const ICON_DESKTOP = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.8" width="12" height="8" rx="1"></rect><path d="M6 13.2h4M8 10.8v2.4"></path></svg>`;
 const ICON_GEAR = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"></circle><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"></path></svg>`;
 const ICON_AUTO_FOLLOW = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h8.5a2.5 2.5 0 0 1 0 5H7"></path><path d="M9 3.5l2 2-2 2"></path><circle cx="4" cy="10.5" r="1.1"></circle></svg>`;
+const ICON_REPORT = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.2h5.2L12.5 5.5v8.3H4z"></path><path d="M9 2.2v3.5h3.5M6 8.3h4.5M6 10.8h4.5"></path></svg>`;
 const ICON_ZOOM = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.2"></circle><path d="M10.2 10.2l3.3 3.3"></path></svg>`;
 const ICON_CLOSE = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg>`;
 
@@ -54,8 +56,17 @@ const state = {
     lightboxEl: null,
     lightboxKeyHandler: null,
     lightboxZoomCleanup: null,
+    lightboxZoomReset: null,
     lightboxMetaEl: null,
     lightboxResEl: null,
+    lightboxReportSeq: 0,
+    lightboxReportAvailable: false,
+    lightboxReportFilename: "",
+    lightboxReportText: "",
+    lightboxReportBtnEl: null,
+    lightboxReportPaneEl: null,
+    lightboxReportTitleEl: null,
+    lightboxReportBodyEl: null,
     lightboxItemId: null,
     lightboxIndex: -1,
     toastEl: null,
@@ -88,7 +99,8 @@ function loadSettings() {
             sourceFilter: VALID_SOURCE_FILTERS.has(p.sourceFilter) ? p.sourceFilter : DEFAULT_SETTINGS.sourceFilter,
             videoAudioDefault: Boolean(p.videoAudioDefault),
             completionChime: Boolean(p.completionChime),
-            autoFollow: Boolean(p.autoFollow)
+            autoFollow: Boolean(p.autoFollow),
+            showReport: Boolean(p.showReport)
         };
     } catch (_) {
         return { ...DEFAULT_SETTINGS };
@@ -677,6 +689,8 @@ function cleanupLightboxZoom() {
 
 function closeLightbox() {
     cleanupLightboxZoom();
+    state.lightboxReportSeq += 1;
+    state.lightboxZoomReset = null;
     if (state.lightboxKeyHandler) {
         window.removeEventListener("keydown", state.lightboxKeyHandler, true);
         state.lightboxKeyHandler = null;
@@ -687,8 +701,82 @@ function closeLightbox() {
     }
     state.lightboxMetaEl = null;
     state.lightboxResEl = null;
+    state.lightboxReportAvailable = false;
+    state.lightboxReportFilename = "";
+    state.lightboxReportText = "";
+    state.lightboxReportBtnEl = null;
+    state.lightboxReportPaneEl = null;
+    state.lightboxReportTitleEl = null;
+    state.lightboxReportBodyEl = null;
     state.lightboxItemId = null;
     state.lightboxIndex = -1;
+}
+
+function applyLightboxReportState() {
+    if (!state.lightboxEl) return;
+    const available = Boolean(state.lightboxReportAvailable);
+    const shouldSplit = available && Boolean(state.settings.showReport);
+    const wasSplit = state.lightboxEl.classList.contains("split-active");
+
+    if (state.lightboxReportBtnEl) {
+        state.lightboxReportBtnEl.classList.toggle("is-unavailable", !available);
+        state.lightboxReportBtnEl.disabled = !available;
+        state.lightboxReportBtnEl.classList.toggle("is-active", shouldSplit);
+        state.lightboxReportBtnEl.setAttribute("aria-pressed", shouldSplit ? "true" : "false");
+        const lbl = state.lightboxReportBtnEl.querySelector(".ssg-feed-lb-report-val");
+        if (lbl) lbl.textContent = shouldSplit ? "Report: ON" : "Report: OFF";
+    }
+
+    if (state.lightboxReportTitleEl) {
+        state.lightboxReportTitleEl.textContent = state.lightboxReportFilename || "Sidecar Report";
+        state.lightboxReportTitleEl.title = state.lightboxReportFilename || "";
+    }
+    if (state.lightboxReportBodyEl) {
+        state.lightboxReportBodyEl.textContent = shouldSplit ? state.lightboxReportText : "";
+        if (shouldSplit) state.lightboxReportBodyEl.scrollTop = 0;
+    }
+
+    state.lightboxEl.classList.toggle("split-active", shouldSplit);
+    if (wasSplit !== shouldSplit && typeof state.lightboxZoomReset === "function") {
+        state.lightboxZoomReset();
+    }
+}
+
+async function fetchLightboxReport(item) {
+    const seq = ++state.lightboxReportSeq;
+    state.lightboxReportAvailable = false;
+    state.lightboxReportFilename = "";
+    state.lightboxReportText = "";
+    applyLightboxReportState();
+
+    if (!item || !item.filename) return;
+    try {
+        const params = new URLSearchParams({
+            filename: item.filename,
+            type: item.type || "output"
+        });
+        if (item.subfolder) params.set("subfolder", item.subfolder);
+        const resp = await fetch(`/ssg/feed/report?${params.toString()}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (seq !== state.lightboxReportSeq || !state.lightboxEl || state.lightboxItemId !== item.id) return;
+        if (data && data.ok && data.has_report && typeof data.text === "string") {
+            state.lightboxReportAvailable = true;
+            state.lightboxReportFilename = typeof data.filename === "string" && data.filename ? data.filename : `${item.filename}.txt`;
+            state.lightboxReportText = data.text;
+        } else {
+            state.lightboxReportAvailable = false;
+            state.lightboxReportFilename = "";
+            state.lightboxReportText = "";
+        }
+        applyLightboxReportState();
+    } catch (_) {
+        if (seq !== state.lightboxReportSeq || !state.lightboxEl || state.lightboxItemId !== item.id) return;
+        state.lightboxReportAvailable = false;
+        state.lightboxReportFilename = "";
+        state.lightboxReportText = "";
+        applyLightboxReportState();
+    }
 }
 
 function attachLightboxZoomPan(stage, mediaEl, isVideo, zoomBtn) {
@@ -962,6 +1050,7 @@ function renderLightboxContent() {
 
     const zoomCtrl = attachLightboxZoomPan(stage, mediaEl, isVideo, zoomBtn);
     zoomBtn.onclick = () => zoomCtrl.reset();
+    state.lightboxZoomReset = zoomCtrl.reset;
     state.lightboxZoomCleanup = zoomCtrl.destroy;
     stage.addEventListener("click", (e) => {
         if (zoomCtrl.wasDragged()) {
@@ -970,6 +1059,22 @@ function renderLightboxContent() {
         }
         if (e.target === stage) closeLightbox();
     });
+
+    const reportBtn = document.createElement("button");
+    reportBtn.type = "button";
+    reportBtn.className = "ssg-feed-lb-btn is-unavailable";
+    reportBtn.disabled = true;
+    reportBtn.setAttribute("aria-pressed", "false");
+    reportBtn.title = "Toggle sidecar .txt report split-pane";
+    reportBtn.innerHTML = `${ICON_REPORT}<span class="ssg-feed-lb-report-val">Report: OFF</span>`;
+    reportBtn.onclick = () => {
+        if (!state.lightboxReportAvailable) return;
+        state.settings.showReport = !state.settings.showReport;
+        saveSettings();
+        applyLightboxReportState();
+    };
+    state.lightboxReportBtnEl = reportBtn;
+    actionsRow.appendChild(reportBtn);
 
     const sep = document.createElement("span");
     sep.className = "ssg-feed-lb-sep";
@@ -997,8 +1102,51 @@ function renderLightboxContent() {
     bar.appendChild(infoRow);
     bar.appendChild(actionsRow);
 
-    state.lightboxEl.appendChild(stage);
-    state.lightboxEl.appendChild(bar);
+    const mainCol = document.createElement("div");
+    mainCol.className = "ssg-feed-lb-main";
+    mainCol.appendChild(stage);
+    mainCol.appendChild(bar);
+
+    const reportPane = document.createElement("aside");
+    reportPane.className = "ssg-feed-lb-report";
+    reportPane.setAttribute("aria-label", "Sidecar Report");
+    reportPane.addEventListener("click", (e) => e.stopPropagation());
+    reportPane.addEventListener("pointerdown", (e) => e.stopPropagation());
+    reportPane.addEventListener("mousedown", (e) => e.stopPropagation());
+    reportPane.addEventListener("wheel", (e) => e.stopPropagation());
+
+    const reportHead = document.createElement("div");
+    reportHead.className = "ssg-feed-lb-report-head";
+    const reportTitle = document.createElement("span");
+    reportTitle.className = "ssg-feed-lb-report-title";
+    reportTitle.textContent = "Sidecar Report";
+    const reportCloseBtn = document.createElement("button");
+    reportCloseBtn.type = "button";
+    reportCloseBtn.className = "ssg-feed-lb-report-close";
+    reportCloseBtn.title = "Hide report pane";
+    reportCloseBtn.setAttribute("aria-label", "Hide report pane");
+    reportCloseBtn.innerHTML = "&times;";
+    reportCloseBtn.onclick = () => {
+        state.settings.showReport = false;
+        saveSettings();
+        applyLightboxReportState();
+    };
+    reportHead.appendChild(reportTitle);
+    reportHead.appendChild(reportCloseBtn);
+
+    const reportBody = document.createElement("pre");
+    reportBody.className = "ssg-feed-lb-report-body";
+    reportPane.appendChild(reportHead);
+    reportPane.appendChild(reportBody);
+
+    state.lightboxReportPaneEl = reportPane;
+    state.lightboxReportTitleEl = reportTitle;
+    state.lightboxReportBodyEl = reportBody;
+
+    state.lightboxEl.appendChild(mainCol);
+    state.lightboxEl.appendChild(reportPane);
+
+    fetchLightboxReport(item);
 }
 
 export function openLightbox(index = 0) {

@@ -413,7 +413,7 @@ async function probeBrbBackendUnlockStatus(force = false) {
     if (typeof LiteGraph === "undefined" || !LiteGraph.registered_node_types?.["TheBigRedButton"]) return;
     _brbStatusFetchInFlight = true;
     try {
-        const res = await fetch("/ssg/brb/state", { cache: "no-store" });
+        const res = await fetch("/api/ssg/brb/state", { cache: "no-store" });
         if (res.ok) {
             const data = await res.json();
             _brbStatusFetchedOnce = true;
@@ -487,7 +487,7 @@ export function refreshDispensaryDock(dockWrapper, app) {
                     e.stopPropagation();
                     const clickEvent = { clientX: e.clientX, clientY: e.clientY };
                     try {
-                        const res = await fetch("/ssg/brb/state", { cache: "no-store" });
+                        const res = await fetch("/api/ssg/brb/state", { cache: "no-store" });
                         if (res.ok) {
                             const data = await res.json();
                             const isUnlocked = Boolean(data?.brb_manual_unlocked);
